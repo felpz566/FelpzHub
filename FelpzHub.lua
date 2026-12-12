@@ -3,6 +3,7 @@
 
 local genv = (getgenv and getgenv()) or _G
 if genv.FH_Unload then pcall(genv.FH_Unload) end
+genv.FH_NoQueue = nil
 
 local cloneref = cloneref or function(i) return i end
 local function svc(n) return cloneref(game:GetService(n)) end
@@ -92,6 +93,8 @@ local S = {
 	MaxZoom = false, ClickTP = false,
 	TimeLock = false, TimeValue = 14, GravityOn = false, GravityValue = 196,
 	Xray = false, XrayAlpha = 0.6, SelPlayer = "", Spectate = false, FpsCap = 60, UiScale = 1,
+	OptQuality = false, OptShadows = false, OptEffects = false, OptTextures = false, OptWater = false, OptMute = false,
+	AutoQueue = true, GameAuto = true,
 }
 
 local PALETTE = {
@@ -995,6 +998,158 @@ local function xrayApply(on)
 	end
 end
 
+-- OTIMIZACAO
+local OptO = {
+	fx = setmetatable({}, { __mode = "k" }), atmo = setmetatable({}, { __mode = "k" }),
+	tex = setmetatable({}, { __mode = "k" }), sh = setmetatable({}, { __mode = "k" }),
+}
+
+local function scanWorkspace(fn)
+	local n = 0
+	for _, d in ipairs(workspace:GetDescendants()) do
+		pcall(fn, d)
+		n = n + 1
+		if n % 300 == 0 then task.wait() end
+	end
+end
+
+local function inCharacter(d)
+	local m = d:FindFirstAncestorOfClass("Model")
+	return m ~= nil and m:FindFirstChildOfClass("Humanoid") ~= nil
+end
+
+local function optQuality(on)
+	pcall(function()
+		local r = settings().Rendering
+		if on then
+			if OptO.quality == nil then OptO.quality = r.QualityLevel end
+			r.QualityLevel = Enum.QualityLevel.Level01
+		elseif OptO.quality ~= nil then
+			r.QualityLevel = OptO.quality
+			OptO.quality = nil
+		end
+	end)
+end
+
+local function optShadows(on)
+	if on then
+		if OptO.gs == nil then OptO.gs = Lighting.GlobalShadows end
+		Lighting.GlobalShadows = false
+		scanWorkspace(function(d)
+			if d:IsA("BasePart") and d.CastShadow then
+				OptO.sh[d] = true
+				d.CastShadow = false
+			end
+		end)
+	else
+		if OptO.gs ~= nil then
+			Lighting.GlobalShadows = OptO.gs
+			OptO.gs = nil
+		end
+		for d in pairs(OptO.sh) do
+			pcall(function() d.CastShadow = true end)
+			OptO.sh[d] = nil
+		end
+	end
+end
+
+local FX_CLASSES = { "ParticleEmitter", "Trail", "Beam", "Smoke", "Fire", "Sparkles" }
+local PE_CLASSES = { "BloomEffect", "BlurEffect", "ColorCorrectionEffect", "DepthOfFieldEffect", "SunRaysEffect" }
+local function optEffects(on)
+	if on then
+		for _, e in ipairs(Lighting:GetChildren()) do
+			for _, cn in ipairs(PE_CLASSES) do
+				if e:IsA(cn) and e.Enabled then
+					OptO.fx[e] = true
+					e.Enabled = false
+				end
+			end
+			if e:IsA("Atmosphere") then
+				OptO.atmo[e] = e.Density
+				e.Density = 0
+			end
+		end
+		scanWorkspace(function(d)
+			for _, cn in ipairs(FX_CLASSES) do
+				if d:IsA(cn) and d.Enabled then
+					OptO.fx[d] = true
+					d.Enabled = false
+				end
+			end
+		end)
+	else
+		for e in pairs(OptO.fx) do
+			pcall(function() e.Enabled = true end)
+			OptO.fx[e] = nil
+		end
+		for e, v in pairs(OptO.atmo) do
+			pcall(function() e.Density = v end)
+			OptO.atmo[e] = nil
+		end
+	end
+end
+
+local function optTextures(on)
+	if on then
+		scanWorkspace(function(d)
+			if d:IsA("BasePart") and d ~= workspace.Terrain and d.Material ~= Enum.Material.SmoothPlastic and not inCharacter(d) then
+				OptO.tex[d] = d.Material
+				d.Material = Enum.Material.SmoothPlastic
+			elseif (d:IsA("Decal") or d:IsA("Texture")) and d.Transparency < 1 then
+				OptO.tex[d] = d.Transparency
+				d.Transparency = 1
+			end
+		end)
+	else
+		for d, v in pairs(OptO.tex) do
+			pcall(function()
+				if typeof(v) == "EnumItem" then d.Material = v else d.Transparency = v end
+			end)
+			OptO.tex[d] = nil
+		end
+	end
+end
+
+local function optWater(on)
+	pcall(function()
+		local t = workspace.Terrain
+		if on then
+			if not OptO.water then
+				OptO.water = { t.WaterWaveSize, t.WaterWaveSpeed, t.WaterReflectance, t.WaterTransparency }
+			end
+			t.WaterWaveSize = 0
+			t.WaterWaveSpeed = 0
+			t.WaterReflectance = 0
+			t.WaterTransparency = 1
+		elseif OptO.water then
+			t.WaterWaveSize, t.WaterWaveSpeed, t.WaterReflectance, t.WaterTransparency = OptO.water[1], OptO.water[2], OptO.water[3], OptO.water[4]
+			OptO.water = nil
+		end
+	end)
+end
+
+local function optMute(on)
+	pcall(function()
+		local gs = UserSettings():GetService("UserGameSettings")
+		if on then
+			if OptO.vol == nil then OptO.vol = gs.MasterVolume end
+			gs.MasterVolume = 0
+		elseif OptO.vol ~= nil then
+			gs.MasterVolume = OptO.vol
+			OptO.vol = nil
+		end
+	end)
+end
+
+function optRestoreAll()
+	optQuality(false)
+	optShadows(false)
+	optEffects(false)
+	optTextures(false)
+	optWater(false)
+	optMute(false)
+end
+
 local function rejoin()
 	if #Players:GetPlayers() <= 1 then
 		LocalPlayer:Kick("\nRejoining...")
@@ -1036,6 +1191,7 @@ local function unload()
 	stopFly()
 	restoreLighting()
 	pcall(xrayApply, false)
+	pcall(optRestoreAll)
 	if Orig.Gravity then workspace.Gravity = Orig.Gravity end
 	if Orig.Clock then Lighting.ClockTime = Orig.Clock end
 	if S.CamFov then Camera.FieldOfView = 70 end
@@ -1054,6 +1210,7 @@ local function unload()
 	pcall(function() espGui:Destroy() end)
 	pcall(function() chamFolder:Destroy() end)
 	genv.FH_Unload = nil
+	genv.FH_NoQueue = true
 end
 genv.FH_Unload = unload
 
@@ -1061,11 +1218,12 @@ genv.FH_Unload = unload
 -- UI (Felpz Hub)
 ------------------------------------------------------------------
 local C = {
-	bg = Color3.fromRGB(13, 13, 16), top = Color3.fromRGB(17, 17, 21), card = Color3.fromRGB(21, 21, 26),
-	stroke = Color3.fromRGB(42, 42, 52), line = Color3.fromRGB(33, 33, 41), chip = Color3.fromRGB(32, 32, 40),
-	off = Color3.fromRGB(52, 52, 64), accent = Color3.fromRGB(150, 110, 255), accentDim = Color3.fromRGB(58, 44, 104),
-	text = Color3.fromRGB(236, 236, 242), sub = Color3.fromRGB(140, 140, 156),
+	bg = Color3.fromRGB(14, 14, 15), top = Color3.fromRGB(17, 17, 18), card = Color3.fromRGB(21, 21, 23),
+	stroke = Color3.fromRGB(38, 38, 42), line = Color3.fromRGB(30, 30, 33), chip = Color3.fromRGB(28, 28, 31),
+	off = Color3.fromRGB(48, 48, 53), accent = Color3.fromRGB(240, 240, 242), accentDim = Color3.fromRGB(34, 34, 37),
+	text = Color3.fromRGB(238, 238, 240), sub = Color3.fromRGB(130, 130, 138),
 }
+local DARKTXT = Color3.fromRGB(18, 18, 20)
 local FONT, FONT_B = Enum.Font.GothamMedium, Enum.Font.GothamBold
 
 local function corner(o, r)
@@ -1093,6 +1251,10 @@ end
 
 local Registry = {}
 local refreshers = {}
+local Toggles = {}
+local ToggleOrder = {}
+local Binds = {}
+local listeningBind = nil
 local sliderDrag, sliderScroll = nil, nil
 local searching = false
 
@@ -1134,7 +1296,19 @@ local searchBox = make("TextBox", {
 }, topbar)
 corner(searchBox, 13)
 stroke(searchBox)
-make("UIPadding", { PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 8) }, searchBox)
+make("UIPadding", { PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 28) }, searchBox)
+do
+	local mg = make("Frame", {
+		AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -63, 0.5, -1), Size = UDim2.fromOffset(9, 9),
+		BackgroundTransparency = 1,
+	}, topbar)
+	corner(mg, 5)
+	stroke(mg, C.sub, 1.5)
+	make("Frame", {
+		AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(1, -54, 0.5, 5), Size = UDim2.fromOffset(2, 5),
+		Rotation = -45, BackgroundColor3 = C.sub, BorderSizePixel = 0,
+	}, topbar)
+end
 
 local content = make("Frame", {
 	Position = UDim2.fromOffset(10, 72), Size = UDim2.new(1, -20, 1, -120), BackgroundTransparency = 1,
@@ -1145,10 +1319,16 @@ local bottom = make("Frame", {
 	BackgroundColor3 = C.top, BorderSizePixel = 0,
 }, win)
 make("Frame", { Size = UDim2.new(1, 0, 0, 1), BackgroundColor3 = C.stroke, BorderSizePixel = 0 }, bottom)
-make("UIListLayout", {
-	FillDirection = Enum.FillDirection.Horizontal, HorizontalAlignment = Enum.HorizontalAlignment.Center,
-	VerticalAlignment = Enum.VerticalAlignment.Center, SortOrder = Enum.SortOrder.LayoutOrder,
+local navScroll = make("ScrollingFrame", {
+	Position = UDim2.fromOffset(0, 1), Size = UDim2.new(1, 0, 1, -1), BackgroundTransparency = 1, BorderSizePixel = 0,
+	ScrollBarThickness = 0, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.X,
+	ScrollingDirection = Enum.ScrollingDirection.X,
 }, bottom)
+make("UIListLayout", {
+	FillDirection = Enum.FillDirection.Horizontal, VerticalAlignment = Enum.VerticalAlignment.Center,
+	SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 4),
+}, navScroll)
+make("UIPadding", { PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8) }, navScroll)
 
 -- pagina de resultados da pesquisa
 local resPage = make("ScrollingFrame", {
@@ -1166,7 +1346,7 @@ local noRes = label(content, "Nada encontrado", {
 -- botao flutuante (mobile)
 local floatBtn = make("TextButton", {
 	Position = UDim2.fromOffset(10, 60), Size = UDim2.fromOffset(40, 40), BackgroundColor3 = C.accent,
-	Text = "FH", TextColor3 = Color3.new(1, 1, 1), Font = FONT_B, TextSize = 14, ZIndex = 50,
+	Text = "FH", TextColor3 = DARKTXT, Font = FONT_B, TextSize = 14, ZIndex = 50,
 }, mainGui)
 corner(floatBtn, 20)
 
@@ -1174,7 +1354,7 @@ local function setVisible(v) win.Visible = v end
 closeBtn.MouseButton1Click:Connect(function() setVisible(false) end)
 floatBtn.MouseButton1Click:Connect(function() setVisible(not win.Visible) end)
 track(UIS.InputBegan:Connect(function(i, gp)
-	if not gp and i.KeyCode == Enum.KeyCode.RightShift then setVisible(not win.Visible) end
+	if not gp and not listeningBind and i.KeyCode.Name == (Binds.__menu or "RightShift") then setVisible(not win.Visible) end
 end))
 
 local function makeDraggable(handle, target)
@@ -1250,7 +1430,6 @@ end))
 ------------------------------------------------------------------
 -- categorias (barra de baixo) / sub-abas (topo) / cards
 ------------------------------------------------------------------
-local CAT_COUNT = 8
 local Cats = {}
 local selCat = nil
 
@@ -1283,15 +1462,17 @@ end
 local function addCategory(name)
 	local cat = { subs = {} }
 	cat.btn = make("TextButton", {
-		Size = UDim2.new(1 / CAT_COUNT, 0, 1, -10), BackgroundColor3 = C.chip, BackgroundTransparency = 1,
-		Text = name, TextColor3 = C.sub, Font = FONT_B, TextSize = 12, BorderSizePixel = 0, AutoButtonColor = false,
+		Size = UDim2.fromOffset(100, 34), BackgroundColor3 = C.chip, BackgroundTransparency = 1,
+		Text = name, TextColor3 = C.sub, Font = FONT_B, TextSize = 11, BorderSizePixel = 0, AutoButtonColor = false,
 		LayoutOrder = #Cats + 1,
-	}, bottom)
-	corner(cat.btn, 10)
+	}, navScroll)
+	corner(cat.btn, 8)
+	make("UIPadding", { PaddingLeft = UDim.new(0, 10) }, cat.btn)
 	cat.bar = make("Frame", {
-		AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 0), Size = UDim2.fromOffset(16, 2),
+		AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 8, 0.5, 0), Size = UDim2.fromOffset(5, 5),
 		BackgroundColor3 = C.accent, BorderSizePixel = 0, Visible = false,
 	}, cat.btn)
+	corner(cat.bar, 3)
 	cat.subBar = make("Frame", {
 		Position = UDim2.fromOffset(12, 42), Size = UDim2.new(1, -24, 0, 30), BackgroundTransparency = 1, Visible = false,
 	}, win)
@@ -1349,17 +1530,28 @@ local function Card(col, title)
 		Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundColor3 = C.card,
 		BorderSizePixel = 0, LayoutOrder = nextOrder(),
 	}, col)
-	corner(card, 10)
+	card:SetAttribute("title", title)
+	corner(card, 12)
 	stroke(card)
 	make("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder }, card)
-	make("UIPadding", { PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 12), PaddingBottom = UDim.new(0, 6) }, card)
-	local head = make("Frame", { Size = UDim2.new(1, 0, 0, 32), BackgroundTransparency = 1, LayoutOrder = 0 }, card)
-	local bar = make("Frame", {
-		AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 0, 0.5, 0), Size = UDim2.fromOffset(3, 12),
-		BackgroundColor3 = C.accent, BorderSizePixel = 0,
+	make("UIPadding", { PaddingLeft = UDim.new(0, 14), PaddingRight = UDim.new(0, 14), PaddingBottom = UDim.new(0, 6) }, card)
+	local head = make("Frame", { Size = UDim2.new(1, 0, 0, 36), BackgroundTransparency = 1, LayoutOrder = 0 }, card)
+	local ring = make("Frame", {
+		AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 0, 0.5, 0), Size = UDim2.fromOffset(13, 13),
+		BackgroundTransparency = 1,
 	}, head)
-	corner(bar, 2)
-	label(head, title, { Position = UDim2.fromOffset(10, 0), Size = UDim2.new(1, -10, 1, 0), Font = FONT_B, TextSize = 13 })
+	corner(ring, 7)
+	stroke(ring, C.text, 1.5)
+	local core = make("Frame", {
+		AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(4, 4),
+		BackgroundColor3 = C.text, BorderSizePixel = 0,
+	}, ring)
+	corner(core, 2)
+	label(head, title, { Position = UDim2.fromOffset(22, 0), Size = UDim2.new(1, -22, 1, 0), Font = FONT_B, TextSize = 14 })
+	make("Frame", {
+		AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0, 0, 1, 0), Size = UDim2.new(1, 0, 0, 1),
+		BackgroundColor3 = C.line, BorderSizePixel = 0,
+	}, head)
 	return card
 end
 
@@ -1381,31 +1573,42 @@ local function rowBase(card, h, name)
 end
 
 local function Toggle(card, text, key, cb)
-	local r = rowBase(card, 32, text)
-	label(r, text, { Position = UDim2.fromOffset(2, 0), Size = UDim2.new(1, -52, 1, 0) })
-	local pill = make("Frame", {
-		AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -2, 0.5, 0), Size = UDim2.fromOffset(34, 18),
+	local r = rowBase(card, 34, text)
+	label(r, text, { Position = UDim2.fromOffset(2, 0), Size = UDim2.new(1, -40, 1, 0), Font = FONT_B })
+	local box = make("Frame", {
+		AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -2, 0.5, 0), Size = UDim2.fromOffset(20, 20),
 		BackgroundColor3 = C.off, BorderSizePixel = 0,
 	}, r)
-	corner(pill, 9)
-	local knob = make("Frame", {
-		AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 2, 0.5, 0), Size = UDim2.fromOffset(14, 14),
-		BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0,
-	}, pill)
-	corner(knob, 7)
+	corner(box, 5)
+	local boxStroke = make("UIStroke", { Color = C.stroke, Thickness = 1 }, box)
+	local arm1 = make("Frame", {
+		AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(6.75, 12.25), Size = UDim2.fromOffset(2, 5),
+		Rotation = -45, BackgroundColor3 = DARKTXT, BorderSizePixel = 0, Visible = false,
+	}, box)
+	local arm2 = make("Frame", {
+		AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(11.75, 10.5), Size = UDim2.fromOffset(2, 10),
+		Rotation = 45, BackgroundColor3 = DARKTXT, BorderSizePixel = 0, Visible = false,
+	}, box)
 	local btn = make("TextButton", { BackgroundTransparency = 1, Text = "", Size = UDim2.fromScale(1, 1) }, r)
 	local function refresh()
-		local on = S[key]
-		pill.BackgroundColor3 = on and C.accent or C.off
-		knob.Position = on and UDim2.new(0, 18, 0.5, 0) or UDim2.new(0, 2, 0.5, 0)
+		local on = S[key] and true or false
+		box.BackgroundColor3 = on and C.accent or C.off
+		boxStroke.Color = on and C.accent or C.stroke
+		arm1.Visible = on
+		arm2.Visible = on
 	end
-	btn.MouseButton1Click:Connect(function()
-		S[key] = not S[key]
+	local function setv(v)
+		S[key] = v
 		refresh()
-		if cb then task.spawn(cb, S[key]) end
-	end)
+		if cb then task.spawn(cb, v) end
+	end
+	btn.MouseButton1Click:Connect(function() setv(not S[key]) end)
 	refresh()
 	refreshers[#refreshers + 1] = refresh
+	local title = card:GetAttribute("title")
+	local full = (title and title ~= "" and title ~= text) and (title .. ": " .. text) or text
+	if not Toggles[key] then ToggleOrder[#ToggleOrder + 1] = key end
+	Toggles[key] = { text = full, set = setv }
 	return function(v)
 		S[key] = v
 		refresh()
@@ -1472,10 +1675,11 @@ local function Dropdown(card, text, key, options, cb)
 	label(r, text, { Position = UDim2.fromOffset(2, 0), Size = UDim2.new(0.55, -4, 1, 0) })
 	local chip = make("TextLabel", {
 		AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -2, 0.5, 0), Size = UDim2.new(0.45, -4, 0, 22),
-		BackgroundColor3 = C.chip, Text = tostring(S[key]), TextColor3 = C.accent, Font = FONT_B, TextSize = 11,
+		BackgroundColor3 = C.chip, Text = tostring(S[key]), TextColor3 = C.text, Font = FONT_B, TextSize = 11,
 		BorderSizePixel = 0, TextTruncate = Enum.TextTruncate.AtEnd,
 	}, r)
-	corner(chip, 11)
+	corner(chip, 7)
+	stroke(chip)
 	local btn = make("TextButton", { BackgroundTransparency = 1, Text = "", Size = UDim2.fromScale(1, 1) }, r)
 	refreshers[#refreshers + 1] = function() chip.Text = tostring(S[key]) end
 	btn.MouseButton1Click:Connect(function()
@@ -1661,15 +1865,22 @@ local function ColorPick(card, text, key)
 	end)
 end
 
-local function Button(card, text, cb)
-	local r = rowBase(card, 36, text)
+local function Button(card, text, cb, style)
+	local r = rowBase(card, 38, text)
+	local bg, fg, sc = C.chip, C.text, C.stroke
+	if style == "primary" then
+		bg, fg, sc = C.accent, DARKTXT, C.accent
+	elseif style == "danger" then
+		bg, fg, sc = Color3.fromRGB(58, 26, 28), Color3.fromRGB(255, 130, 130), Color3.fromRGB(96, 40, 44)
+	end
 	local b = make("TextButton", {
-		Position = UDim2.fromOffset(0, 5), Size = UDim2.new(1, 0, 0, 26), BackgroundColor3 = C.accentDim, Text = text,
-		TextColor3 = C.text, Font = FONT_B, TextSize = 12, BorderSizePixel = 0,
+		Position = UDim2.fromOffset(0, 5), Size = UDim2.new(1, 0, 0, 28), BackgroundColor3 = bg, Text = text,
+		TextColor3 = fg, Font = FONT_B, TextSize = 12, BorderSizePixel = 0,
 	}, r)
-	corner(b, 8)
-	stroke(b, C.accent)
+	corner(b, 7)
+	stroke(b, sc)
 	b.MouseButton1Click:Connect(function() task.spawn(cb) end)
+	return b
 end
 
 local function Info(card, text, h)
@@ -1716,7 +1927,7 @@ searchBox:GetPropertyChangedSignal("Text"):Connect(function() runSearch(searchBo
 ------------------------------------------------------------------
 local aimBtn = make("TextButton", {
 	AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -20, 0.5, 0), Size = UDim2.fromOffset(60, 60),
-	BackgroundColor3 = C.accent, Text = "AIM", TextColor3 = Color3.new(1, 1, 1), Font = FONT_B,
+	BackgroundColor3 = C.accent, Text = "AIM", TextColor3 = DARKTXT, Font = FONT_B,
 	TextSize = 15, Visible = false, ZIndex = 40, AutoButtonColor = false,
 }, mainGui)
 corner(aimBtn, 30)
@@ -1742,6 +1953,357 @@ local function selPlayer()
 end
 
 ------------------------------------------------------------------
+-- DADOS / PRESETS / KEYBINDS / JOGO
+------------------------------------------------------------------
+local FH = {
+	FILE = "FelpzHub_data.json",
+	LOADER_URL = "https://raw.githubusercontent.com/felpz566/FelpzHub/refs/heads/main/FelpzHub.lua",
+	PID = tostring(game.PlaceId),
+	GameName = tostring(game.Name),
+	Data = { presets = {}, order = {}, games = {} },
+	SKIP = { SelPlayer = true, Spectate = true, GameAuto = true, AutoQueue = true },
+	chips = {},
+	lists = {},
+	edit = false,
+}
+FH.LOADER = 'loadstring(game:HttpGet("' .. FH.LOADER_URL .. '"))()'
+FH.LOADER_FILE = 'if not game:IsLoaded() then game.Loaded:Wait() end\nrepeat task.wait() until game:GetService("Players").LocalPlayer\n' .. FH.LOADER
+
+task.spawn(function()
+	local ok, info = pcall(function() return game:GetService("MarketplaceService"):GetProductInfo(game.PlaceId) end)
+	if ok and type(info) == "table" and info.Name and info.Name ~= "" then
+		FH.GameName = tostring(info.Name)
+		if FH.refreshGame then pcall(FH.refreshGame) end
+	end
+end)
+
+function FH.save()
+	if not writefile then return false end
+	local out = { presets = FH.Data.presets, order = FH.Data.order, games = FH.Data.games, binds = Binds, autoq = S.AutoQueue }
+	return (pcall(function() writefile(FH.FILE, HttpService:JSONEncode(out)) end))
+end
+
+function FH.load()
+	local d
+	if readfile and isfile then
+		local ok, r = pcall(function()
+			if isfile(FH.FILE) then return HttpService:JSONDecode(readfile(FH.FILE)) end
+		end)
+		if ok and type(r) == "table" then d = r end
+	end
+	if d then
+		FH.Data.presets = type(d.presets) == "table" and d.presets or {}
+		FH.Data.games = type(d.games) == "table" and d.games or {}
+		if type(d.binds) == "table" then
+			for k, v in pairs(d.binds) do Binds[k] = v end
+		end
+		if d.autoq ~= nil then S.AutoQueue = d.autoq and true or false end
+	end
+	local o = {}
+	if d and type(d.order) == "table" then
+		for _, n in ipairs(d.order) do
+			if FH.Data.presets[n] then o[#o + 1] = n end
+		end
+	end
+	FH.Data.order = o
+	if not Binds.__menu then Binds.__menu = "RightShift" end
+	local g = FH.Data.games[FH.PID]
+	if type(g) == "table" and g.auto ~= nil then S.GameAuto = g.auto and true or false end
+end
+
+function FH.snapshot()
+	local out = {}
+	for k, v in pairs(S) do
+		if not FH.SKIP[k] then
+			if typeof(v) == "Color3" then
+				out[k] = { __c = { v.R, v.G, v.B } }
+			elseif type(v) == "boolean" or type(v) == "number" or type(v) == "string" then
+				out[k] = v
+			end
+		end
+	end
+	return out
+end
+
+function FH.apply(snap)
+	if type(snap) ~= "table" then return end
+	for k, v in pairs(snap) do
+		if S[k] ~= nil and not FH.SKIP[k] then
+			if type(v) == "table" and v.__c then
+				if typeof(S[k]) == "Color3" then S[k] = Color3.new(v.__c[1], v.__c[2], v.__c[3]) end
+			elseif type(v) == type(S[k]) then
+				if type(v) == "boolean" and Toggles[k] then
+					if S[k] ~= v then Toggles[k].set(v) end
+				else
+					S[k] = v
+				end
+			end
+		end
+	end
+	uiScale.Scale = S.UiScale
+	for _, f in ipairs(refreshers) do pcall(f) end
+	if setfpscap then pcall(setfpscap, S.FpsCap) end
+	if S.Silent then pcall(ensureHooks) end
+end
+
+function FH.trim(t)
+	return (tostring(t or ""):gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+function FH.checkName(name, except)
+	name = FH.trim(name)
+	if name == "" then return nil, "Digite um nome" end
+	if #name > 30 then return nil, "Nome muito longo (max 30)" end
+	local low = name:lower()
+	for n in pairs(FH.Data.presets) do
+		if n:lower() == low and n ~= except then return nil, "Ja existe um preset com esse nome" end
+	end
+	return name
+end
+
+function FH.refreshLists()
+	if not FH.Data.presets[FH.pick] then FH.pick = FH.Data.order[1] end
+	for _, f in ipairs(FH.lists) do pcall(f) end
+end
+
+function FH.create(name)
+	local n, err = FH.checkName(name)
+	if not n then return nil, err end
+	FH.Data.presets[n] = FH.snapshot()
+	table.insert(FH.Data.order, n)
+	FH.save()
+	return n
+end
+
+function FH.overwrite(n)
+	if not FH.Data.presets[n] then return false end
+	FH.Data.presets[n] = FH.snapshot()
+	FH.save()
+	return true
+end
+
+function FH.delete(n)
+	if not FH.Data.presets[n] then return end
+	FH.Data.presets[n] = nil
+	for i, v in ipairs(FH.Data.order) do
+		if v == n then table.remove(FH.Data.order, i) break end
+	end
+	for _, g in pairs(FH.Data.games) do
+		if type(g) == "table" and g.preset == n then g.preset = nil end
+	end
+	FH.save()
+end
+
+function FH.rename(old, new)
+	if not (old and FH.Data.presets[old]) then return nil, "Selecione um preset" end
+	local n, err = FH.checkName(new, old)
+	if not n then return nil, err end
+	if n == old then return n end
+	FH.Data.presets[n] = FH.Data.presets[old]
+	FH.Data.presets[old] = nil
+	for i, v in ipairs(FH.Data.order) do
+		if v == old then FH.Data.order[i] = n end
+	end
+	for _, g in pairs(FH.Data.games) do
+		if type(g) == "table" and g.preset == old then g.preset = n end
+	end
+	FH.save()
+	return n
+end
+
+-- elementos extras
+function FH.U(x)
+	Registry[#Registry] = nil
+	return x
+end
+
+function FH.Selector(card, text, getList, getSel, setSel)
+	local r = rowBase(card, 36, text)
+	label(r, text, { Position = UDim2.fromOffset(2, 0), Size = UDim2.new(0.28, 0, 1, 0), Font = FONT_B })
+	local box = make("Frame", {
+		AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -2, 0.5, 0), Size = UDim2.new(0.72, -4, 0, 26),
+		BackgroundTransparency = 1,
+	}, r)
+	local function arrow(txt, right)
+		local b = make("TextButton", {
+			AnchorPoint = Vector2.new(right and 1 or 0, 0), Position = UDim2.new(right and 1 or 0, 0, 0, 0),
+			Size = UDim2.fromOffset(26, 26), BackgroundColor3 = C.chip, Text = txt, TextColor3 = C.text,
+			Font = FONT_B, TextSize = 13, BorderSizePixel = 0,
+		}, box)
+		corner(b, 7)
+		stroke(b)
+		return b
+	end
+	local prev, nxt = arrow("<", false), arrow(">", true)
+	local chip = make("TextLabel", {
+		Position = UDim2.fromOffset(30, 0), Size = UDim2.new(1, -60, 1, 0), BackgroundTransparency = 1, Text = "",
+		TextColor3 = C.text, Font = FONT_B, TextSize = 12, TextTruncate = Enum.TextTruncate.AtEnd,
+	}, box)
+	local function refresh()
+		local list, sel = getList(), getSel()
+		chip.Text = sel or ((#list == 0) and "(vazio)" or "(nenhum)")
+	end
+	local function step(d)
+		local list = getList()
+		if #list == 0 then return end
+		local idx, sel = 0, getSel()
+		for i, v in ipairs(list) do
+			if v == sel then idx = i end
+		end
+		if idx == 0 then idx = d > 0 and 1 or #list else idx = (idx - 1 + d) % #list + 1 end
+		setSel(list[idx])
+		FH.refreshLists()
+	end
+	prev.MouseButton1Click:Connect(function() step(-1) end)
+	nxt.MouseButton1Click:Connect(function() step(1) end)
+	FH.lists[#FH.lists + 1] = refresh
+	refresh()
+	return refresh
+end
+
+function FH.TextInput(card, text, placeholder)
+	local r = rowBase(card, 38, text)
+	local box = make("TextBox", {
+		Position = UDim2.fromOffset(0, 5), Size = UDim2.new(1, 0, 0, 28), BackgroundColor3 = C.chip, Text = "",
+		PlaceholderText = placeholder or text, PlaceholderColor3 = C.sub, TextColor3 = C.text, Font = FONT, TextSize = 12,
+		ClearTextOnFocus = false, BorderSizePixel = 0, TextXAlignment = Enum.TextXAlignment.Left,
+	}, r)
+	corner(box, 7)
+	stroke(box)
+	make("UIPadding", { PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 10) }, box)
+	return box
+end
+
+-- jogo
+function FH.entry()
+	local g = FH.Data.games[FH.PID]
+	return type(g) == "table" and g or nil
+end
+
+function FH.statusText()
+	local g = FH.entry()
+	if not g then return "nao salvo" end
+	if g.preset and FH.Data.presets[g.preset] then
+		return "preset '" .. g.preset .. "'" .. (g.auto == false and " (auto desligado)" or "")
+	end
+	return "salvo, sem preset"
+end
+
+function FH.bind(preset)
+	FH.Data.games[FH.PID] = { name = FH.GameName, preset = preset, auto = S.GameAuto and true or false }
+	FH.save()
+	if FH.refreshGame then pcall(FH.refreshGame) end
+end
+
+function FH.loadGame(silent)
+	local g = FH.entry()
+	if not (g and g.preset and FH.Data.presets[g.preset]) then
+		if not silent then notify("Nenhum preset salvo para este jogo") end
+		return false
+	end
+	FH.apply(FH.Data.presets[g.preset])
+	notify("Preset '" .. g.preset .. "' carregado")
+	return true
+end
+
+function FH.autoName()
+	local base = FH.trim(FH.GameName):sub(1, 24)
+	if base == "" then base = "Jogo " .. FH.PID:sub(1, 12) end
+	local n, i = base, 2
+	while not FH.checkName(n) do
+		n = base .. " (" .. i .. ")"
+		i = i + 1
+	end
+	return n
+end
+
+function FH.saveForGame()
+	local n = FH.create(FH.autoName())
+	if not n then notify("Falha ao criar preset") return end
+	FH.bind(n)
+	FH.refreshLists()
+	notify("Jogo salvo com o preset '" .. n .. "'")
+end
+
+function FH.queue()
+	if not S.AutoQueue then return end
+	local q = queue_on_teleport or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport)
+	if q then pcall(q, "if not getgenv().FH_NoQueue then " .. FH.LOADER .. " end") end
+end
+
+function FH.autoexec()
+	if not (writefile and isfile) then notify("writefile indisponivel") return end
+	local okDirs = {}
+	for _, d in ipairs({ "../autoexec/", "../Autoexecute/", "../autoexecute/" }) do
+		local path = d .. "FelpzHub.lua"
+		pcall(writefile, path, FH.LOADER_FILE)
+		local e = false
+		pcall(function() e = isfile(path) end)
+		if e then okDirs[#okDirs + 1] = d end
+	end
+	if #okDirs > 0 then
+		notify("Instalado em " .. table.concat(okDirs, ", "))
+	else
+		notify("Nao deu. Use 'Copiar loader' e salve na pasta autoexec")
+	end
+end
+
+FH.load()
+
+-- botao "Salvar no jogo" (topo) e dialogo
+FH.saveBtn = make("TextButton", {
+	AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -44 - searchW - 8, 0.5, 0), Size = UDim2.fromOffset(104, 26),
+	BackgroundColor3 = C.accent, Text = "Salvar no jogo", TextColor3 = DARKTXT, Font = FONT_B, TextSize = 11,
+	BorderSizePixel = 0, Visible = false,
+}, topbar)
+corner(FH.saveBtn, 13)
+function FH.setEdit(on)
+	FH.edit = on
+	FH.saveBtn.Visible = on
+	if on then notify("Configure e toque em 'Salvar no jogo' (topo)") end
+end
+FH.saveBtn.MouseButton1Click:Connect(function()
+	FH.saveForGame()
+	FH.setEdit(false)
+end)
+
+do
+	local ov = make("Frame", {
+		Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 0.45,
+		BorderSizePixel = 0, Active = true, Visible = false, ZIndex = 60,
+	}, win)
+	local holder = make("Frame", {
+		AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromOffset(math.min(300, winW - 30), 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1,
+	}, ov)
+	local dc = Card(holder, "Salvar jogo")
+	FH.dlgInfo = FH.U(Info(dc, "", 30))
+	FH.U(FH.Selector(dc, "Preset", function() return FH.Data.order end, function() return FH.pick end, function(v) FH.pick = v end))
+	local function close() ov.Visible = false end
+	FH.U(Button(dc, "Usar preset selecionado", function()
+		if not (FH.pick and FH.Data.presets[FH.pick]) then notify("Nenhum preset salvo") return end
+		FH.bind(FH.pick)
+		FH.apply(FH.Data.presets[FH.pick])
+		notify("Jogo salvo com '" .. FH.pick .. "'")
+		close()
+	end, "primary"))
+	FH.U(Button(dc, "Usar configuracao atual", function()
+		FH.saveForGame()
+		close()
+	end))
+	FH.U(Button(dc, "Criar novo (configurar agora)", function()
+		close()
+		FH.setEdit(true)
+	end))
+	FH.U(Button(dc, "Cancelar", close))
+	function FH.openDialog()
+		FH.dlgInfo.Text = "Jogo: " .. FH.GameName .. " (" .. FH.PID .. ")"
+		FH.refreshLists()
+		ov.Visible = true
+	end
+end
+
+------------------------------------------------------------------
 -- CONTEUDO
 ------------------------------------------------------------------
 local catCombat = addCategory("Combate")
@@ -1750,8 +2312,10 @@ local catPlayer = addCategory("Jogador")
 local catWorld = addCategory("Mundo")
 local catTp = addCategory("Teleport")
 local catMisc = addCategory("Misc")
+local catOpt = addCategory("Otimizacao")
+local catBind = addCategory("Keybinds")
 local catCfg = addCategory("Config")
-local catDbg = addCategory("Debug")
+local catGame = addCategory("Game Preset")
 
 local L, R, c
 
@@ -2051,59 +2615,111 @@ c = Card(R, "Servidor")
 Button(c, "Rejoin", rejoin)
 Button(c, "Server Hop", serverHop)
 
--- CONFIG
-L, R = addSub(catCfg, "Config")
-local CFG_FILE = "FelpzHub_config.json"
-c = Card(L, "Configuracao")
-Button(c, "Salvar config", function()
-	if not writefile then
-		notify("writefile indisponivel")
-		return
-	end
-	local out = {}
-	for k, v in pairs(S) do
-		if typeof(v) == "Color3" then
-			out[k] = { __c = { v.R, v.G, v.B } }
-		else
-			out[k] = v
+-- OTIMIZACAO
+do
+	L, R = addSub(catOpt, "Otimizar")
+	c = Card(L, "Graficos")
+	Toggle(c, "Qualidade minima", "OptQuality", optQuality)
+	Toggle(c, "Sem sombras", "OptShadows", optShadows)
+	Toggle(c, "Sem efeitos e particulas", "OptEffects", optEffects)
+	c = Card(L, "Cenario")
+	Toggle(c, "Texturas simples", "OptTextures", optTextures)
+	Toggle(c, "Agua simples", "OptWater", optWater)
+	Toggle(c, "Mutar jogo", "OptMute", optMute)
+	c = Card(R, "Acoes rapidas")
+	local keys = { "OptQuality", "OptShadows", "OptEffects", "OptTextures", "OptWater" }
+	Button(c, "Boost FPS (ativar tudo)", function()
+		for _, k in ipairs(keys) do
+			if Toggles[k] and not S[k] then Toggles[k].set(true) end
 		end
-	end
-	local ok = pcall(function() writefile(CFG_FILE, HttpService:JSONEncode(out)) end)
-	notify(ok and "Config salva" or "Falha ao salvar")
-end)
-Button(c, "Carregar config", function()
-	if not (readfile and isfile and isfile(CFG_FILE)) then
-		notify("Nenhuma config salva")
-		return
-	end
-	local ok, data = pcall(function() return HttpService:JSONDecode(readfile(CFG_FILE)) end)
-	if not ok or type(data) ~= "table" then
-		notify("Config invalida")
-		return
-	end
-	for k, v in pairs(data) do
-		if S[k] ~= nil then
-			if type(v) == "table" and v.__c then
-				S[k] = Color3.new(v.__c[1], v.__c[2], v.__c[3])
-			elseif type(v) == type(S[k]) then
-				S[k] = v
-			end
+		notify("Boost FPS ativado")
+	end, "primary")
+	Button(c, "Restaurar tudo", function()
+		for _, k in ipairs(keys) do
+			if Toggles[k] and S[k] then Toggles[k].set(false) end
 		end
-	end
-	uiScale.Scale = S.UiScale
-	for _, f in ipairs(refreshers) do pcall(f) end
-	if S.Silent then ensureHooks() end
-	notify("Config carregada")
-end)
-c = Card(R, "Menu")
-Slider(c, "Escala do menu", "UiScale", 0.6, 1.4, 0.05, function(v)
-	uiScale.Scale = v
-end)
-Info(c, "RightShift ou botao FH abre/fecha. Use a busca no topo para achar qualquer opcao.", 48)
-Button(c, "Unload Script", unload)
+		if S.OptMute then Toggles.OptMute.set(false) end
+		notify("Restaurado")
+	end)
+	Button(c, "Limpar memoria (GC)", function()
+		pcall(collectgarbage, "collect")
+		notify("Memoria limpa")
+	end)
+	Info(c, "Texturas e sombras sao revertidas ao desligar ou ao dar Unload.", 40)
+end
+
+-- CONFIG: PRESETS
+do
+	L, R = addSub(catCfg, "Presets")
+	c = Card(L, "Novo preset")
+	local nameBox = FH.TextInput(c, "Nome do preset", "Nome (criar ou renomear)")
+	Button(c, "Criar com a config atual", function()
+		local n, err = FH.create(nameBox.Text)
+		if not n then notify(err) return end
+		FH.pick = n
+		nameBox.Text = ""
+		FH.refreshLists()
+		notify("Preset '" .. n .. "' criado")
+	end, "primary")
+	Info(c, "O nome nao pode repetir. Para renomear, escreva o novo nome acima e use Renomear.", 48)
+	c = Card(R, "Meus presets")
+	FH.Selector(c, "Preset", function() return FH.Data.order end, function() return FH.pick end, function(v) FH.pick = v end)
+	Button(c, "Carregar", function()
+		if not (FH.pick and FH.Data.presets[FH.pick]) then notify("Selecione um preset") return end
+		FH.apply(FH.Data.presets[FH.pick])
+		notify("Preset '" .. FH.pick .. "' carregado")
+	end, "primary")
+	Button(c, "Salvar por cima (config atual)", function()
+		if FH.pick and FH.overwrite(FH.pick) then notify("Preset atualizado") else notify("Selecione um preset") end
+	end)
+	Button(c, "Renomear", function()
+		local old = FH.pick
+		local n, err = FH.rename(old, nameBox.Text)
+		if not n then notify(err) return end
+		FH.pick = n
+		nameBox.Text = ""
+		FH.refreshLists()
+		if FH.refreshGame then FH.refreshGame() end
+		notify("Renomeado para '" .. n .. "'")
+	end)
+	local armed = 0
+	local delBtn
+	delBtn = Button(c, "Excluir", function()
+		if not (FH.pick and FH.Data.presets[FH.pick]) then notify("Selecione um preset") return end
+		if os.clock() - armed > 3 then
+			armed = os.clock()
+			delBtn.Text = "Toque de novo para excluir"
+			task.delay(3.1, function()
+				if delBtn.Parent and os.clock() - armed >= 3 then delBtn.Text = "Excluir" end
+			end)
+			return
+		end
+		armed = 0
+		local n = FH.pick
+		FH.delete(n)
+		FH.refreshLists()
+		if FH.refreshGame then FH.refreshGame() end
+		delBtn.Text = "Excluir"
+		notify("Preset '" .. n .. "' excluido")
+	end, "danger")
+	FH.refreshLists()
+end
+
+-- CONFIG: MENU
+do
+	L, R = addSub(catCfg, "Menu")
+	c = Card(L, "Menu")
+	Slider(c, "Escala do menu", "UiScale", 0.6, 1.4, 0.05, function(v)
+		uiScale.Scale = v
+	end)
+	Info(c, "O botao FH abre/fecha o menu. No PC a tecla fica em Keybinds.", 44)
+	c = Card(R, "Script")
+	Button(c, "Unload Script", unload, "danger")
+	Info(c, "Remove tudo e desfaz as otimizacoes.", 30)
+end
 
 -- DEBUG
-L, R = addSub(catDbg, "Diagnostico")
+L, R = addSub(catCfg, "Debug")
 c = Card(L, "Diagnostico")
 local dbgLbl = label(c, "", {
 	Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, TextWrapped = true,
@@ -2149,6 +2765,121 @@ Button(c, "Copiar diagnostico", function()
 	end
 end)
 Info(c, "Se algo nao funcionar, copie o diagnostico e envie para mim.", 40)
+
+-- KEYBINDS
+FH.chipRefresh = function()
+	for _, e in ipairs(FH.chips) do
+		e.chip.Text = (listeningBind == e.key) and "..." or (Binds[e.key] or "Nenhuma")
+	end
+end
+function FH.bindRow(card, key, text)
+	local r = rowBase(card, 34, text)
+	label(r, text, {
+		Position = UDim2.fromOffset(2, 0), Size = UDim2.new(1, -96, 1, 0), Font = FONT_B, TextSize = 12,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+	})
+	local chip = make("TextButton", {
+		AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -2, 0.5, 0), Size = UDim2.fromOffset(90, 24),
+		BackgroundColor3 = C.chip, TextColor3 = C.text, Font = FONT_B, TextSize = 11, Text = "", BorderSizePixel = 0,
+		AutoButtonColor = false,
+	}, r)
+	corner(chip, 7)
+	stroke(chip)
+	FH.chips[#FH.chips + 1] = { key = key, chip = chip }
+	chip.MouseButton1Click:Connect(function()
+		listeningBind = (listeningBind == key) and nil or key
+		FH.chipRefresh()
+	end)
+end
+do
+	L, R = addSub(catBind, "Atalhos")
+	local cl = Card(L, "Atalhos (PC)")
+	local cr = Card(R, "Atalhos")
+	Info(cl, "Toque na caixa e aperte uma tecla. Esc limpa.", 34)
+	FH.bindRow(cl, "__menu", "Abrir/fechar menu")
+	local list = {}
+	for _, k in ipairs(ToggleOrder) do
+		if not FH.SKIP[k] then list[#list + 1] = k end
+	end
+	local half = math.ceil(#list / 2)
+	for i, k in ipairs(list) do
+		FH.bindRow(i <= half and cl or cr, k, Toggles[k].text)
+	end
+	FH.chipRefresh()
+end
+track(UIS.InputBegan:Connect(function(i, gp)
+	if i.UserInputType ~= Enum.UserInputType.Keyboard then return end
+	local kn = i.KeyCode.Name
+	if listeningBind then
+		local key = listeningBind
+		listeningBind = nil
+		if i.KeyCode == Enum.KeyCode.Escape then
+			Binds[key] = (key == "__menu") and "RightShift" or nil
+		else
+			for k, v in pairs(Binds) do
+				if v == kn and k ~= key then
+					Binds[k] = (k == "__menu") and "None" or nil
+				end
+			end
+			Binds[key] = kn
+		end
+		FH.chipRefresh()
+		FH.save()
+		return
+	end
+	if gp or UIS:GetFocusedTextBox() then return end
+	for key, kname in pairs(Binds) do
+		if kname == kn and key ~= "__menu" and Toggles[key] then
+			Toggles[key].set(not S[key])
+			notify(Toggles[key].text .. ": " .. (S[key] and "ON" or "OFF"))
+			break
+		end
+	end
+end))
+
+-- GAME PRESET
+do
+	L, R = addSub(catGame, "Jogo Atual")
+	local cl = Card(L, "Jogo")
+	local nameInfo = Info(cl, "", 30)
+	local idInfo = Info(cl, "", 28)
+	local stInfo = Info(cl, "", 30)
+	FH.refreshGame = function()
+		nameInfo.Text = "Jogo: " .. FH.GameName
+		idInfo.Text = "PlaceId: " .. FH.PID
+		stInfo.Text = "Status: " .. FH.statusText()
+	end
+	Button(cl, "Salvar jogo", function() FH.openDialog() end, "primary")
+	Button(cl, "Carregar preset do jogo agora", function() FH.loadGame(false) end)
+	Button(cl, "Cancelar edicao", function() FH.setEdit(false) end)
+	Toggle(cl, "Carregar automaticamente ao entrar", "GameAuto", function(v)
+		local g = FH.entry()
+		if g then
+			g.auto = v
+			FH.save()
+			FH.refreshGame()
+		end
+	end)
+	Button(cl, "Remover este jogo", function()
+		FH.Data.games[FH.PID] = nil
+		FH.save()
+		FH.refreshGame()
+		notify("Jogo removido")
+	end, "danger")
+	local cr = Card(R, "Auto-Execute")
+	Info(cr, "Para carregar sozinho ao entrar no jogo, o loader precisa estar na pasta autoexec do executor (Delta: Autoexecute; Xeno/Solara: autoexec). Copie o loader e salve la, ou tente instalar automatico.", 110)
+	Toggle(cr, "Reexecutar apos teleport/rejoin", "AutoQueue", function() FH.save() end)
+	Button(cr, "Copiar loader", function()
+		if setclipboard then
+			setclipboard(FH.LOADER_FILE)
+			notify("Loader copiado")
+		else
+			notify("setclipboard indisponivel")
+		end
+	end)
+	Button(cr, "Tentar instalar no autoexec", FH.autoexec)
+	FH.refreshGame()
+end
 
 selectCat(catCombat)
 if not HAS_DRAWING then notify("Executor sem Drawing: ESP/FOV desativados") end
@@ -2246,4 +2977,11 @@ track(RunService.Stepped:Connect(function()
 	guard("noclip", noclipStep)
 end))
 
+task.spawn(function()
+	task.wait(1.5)
+	if Unloaded then return end
+	local g = FH.entry()
+	if g and g.auto ~= false and g.preset then pcall(FH.loadGame, true) end
+end)
+FH.queue()
 notify("Felpz Hub carregado")
