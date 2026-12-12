@@ -68,6 +68,10 @@ local S = {
 	-- visual
 	EspEnabled = false, EspTeamCheck = false, EspMaxDist = 2500,
 	EspColor = Color3.fromRGB(255, 255, 255), EspRainbow = false, EspTextSize = 13,
+	EspUnified = true, EspBoxColor = Color3.fromRGB(255, 255, 255), EspSkelColor = Color3.fromRGB(255, 255, 255),
+	EspTracerColor = Color3.fromRGB(255, 255, 255), EspNameColor = Color3.fromRGB(255, 255, 255),
+	EspDistColor = Color3.fromRGB(255, 255, 255), EspItemColor = Color3.fromRGB(255, 255, 255),
+	HealthGradient = true, EspHealthColor = Color3.fromRGB(70, 255, 110),
 	EspBox = true, EspBoxType = "Outline", EspFillAlpha = 0.25,
 	EspTracer = false, EspTracerOrigin = "Bottom",
 	EspHealth = true, EspHealthSide = "Left",
@@ -114,7 +118,7 @@ local function guiParent()
 end
 local ROOT = guiParent()
 local espGui = make("ScreenGui", { Name = "FH_ESP", ResetOnSpawn = false, IgnoreGuiInset = true, DisplayOrder = 10 }, ROOT)
-local mainGui = make("ScreenGui", { Name = "FH_Main", ResetOnSpawn = false, IgnoreGuiInset = true, DisplayOrder = 100 }, ROOT)
+local mainGui = make("ScreenGui", { Name = "FH_Main", ResetOnSpawn = false, IgnoreGuiInset = false, DisplayOrder = 100 }, ROOT)
 local chamFolder = make("Folder", { Name = "FH_Chams" }, ROOT)
 
 ------------------------------------------------------------------
@@ -137,6 +141,12 @@ end
 local function espColor()
 	if S.EspRainbow then return Color3.fromHSV((tick() % 5) / 5, 1, 1) end
 	return S.EspColor
+end
+
+local function ec(key)
+	if S.EspRainbow then return Color3.fromHSV((tick() % 5) / 5, 1, 1) end
+	if S.EspUnified then return S.EspColor end
+	return S[key]
 end
 
 local function fovOrigin()
@@ -441,6 +451,12 @@ local function createESP(plr)
 		BackgroundTransparency = 1, Visible = false, ScaleType = Enum.ScaleType.Fit,
 		Size = UDim2.fromOffset(28, 28),
 	}, espGui)
+	o.VP = make("ViewportFrame", {
+		BackgroundTransparency = 1, Visible = false, Size = UDim2.fromOffset(28, 28),
+		Ambient = Color3.fromRGB(190, 190, 190), LightColor = Color3.new(1, 1, 1),
+	}, espGui)
+	o.VPCam = make("Camera", {}, o.VP)
+	o.VP.CurrentCamera = o.VPCam
 	ESP[plr] = o
 	return o
 end
@@ -448,6 +464,7 @@ end
 local function hide2D(o)
 	for _, d in ipairs(o.All) do d.Visible = false end
 	o.Icon.Visible = false
+	o.VP.Visible = false
 end
 
 local function destroyESP(plr)
@@ -455,6 +472,7 @@ local function destroyESP(plr)
 	if not o then return end
 	for _, d in ipairs(o.All) do pcall(function() d:Remove() end) end
 	pcall(function() o.Icon:Destroy() end)
+	pcall(function() o.VP:Destroy() end)
 	if o.Highlight then pcall(function() o.Highlight:Destroy() end) end
 	ESP[plr] = nil
 end
@@ -465,6 +483,44 @@ local function setLine(l, a, b, color, thick)
 	l.Color = color
 	if thick then l.Thickness = thick end
 	l.Visible = true
+end
+
+local function buildToolView(o, tool)
+	if o.VPModel then
+		pcall(function() o.VPModel:Destroy() end)
+		o.VPModel = nil
+	end
+	local model = Instance.new("Model")
+	local count = 0
+	for _, d in ipairs(tool:GetDescendants()) do
+		if d:IsA("BasePart") and count < 14 then
+			local ok, cl = pcall(function() return d:Clone() end)
+			if ok and cl then
+				for _, ch in ipairs(cl:GetDescendants()) do
+					if ch:IsA("LuaSourceContainer") or ch:IsA("Sound") or ch:IsA("JointInstance") or ch:IsA("Constraint") then
+						pcall(function() ch:Destroy() end)
+					end
+				end
+				cl.Anchored = true
+				cl.CanCollide = false
+				cl.Parent = model
+				count = count + 1
+			end
+		end
+	end
+	if count == 0 then
+		model:Destroy()
+		return false
+	end
+	model.Parent = o.VP
+	local cf, size = model:GetBoundingBox()
+	local handle = tool:FindFirstChild("Handle")
+	local right = (handle and handle:IsA("BasePart")) and handle.CFrame.RightVector or Vector3.new(1, 0, 0)
+	local dist = math.max(size.X, size.Y, size.Z, 0.5) * 1.7
+	o.VPCam.FieldOfView = 40
+	o.VPCam.CFrame = CFrame.lookAt(cf.Position + right * dist + Vector3.new(0, dist * 0.15, 0), cf.Position)
+	o.VPModel = model
+	return true
 end
 
 local function renderESP(plr, o)
@@ -507,6 +563,8 @@ local function renderESP(plr, o)
 	if top.Z <= 0 or bot.Z <= 0 then hide2D(o) return end
 
 	local color = espColor()
+	local cBox, cSkel, cTrc = ec("EspBoxColor"), ec("EspSkelColor"), ec("EspTracerColor")
+	local cName, cDist, cItem = ec("EspNameColor"), ec("EspDistColor"), ec("EspItemColor")
 	local h = math.max(math.floor(bot.Y - top.Y), 4)
 	local w = math.floor(h * 0.6)
 	local cx = math.floor(top.X)
@@ -529,7 +587,7 @@ local function renderESP(plr, o)
 			}
 			for i = 1, 8 do
 				local p = pts[i]
-				setLine(o.Corners[i], Vector2.new(p[1], p[2]), Vector2.new(p[3], p[4]), color)
+				setLine(o.Corners[i], Vector2.new(p[1], p[2]), Vector2.new(p[3], p[4]), cBox)
 			end
 		else
 			o.BoxOut.Position = Vector2.new(x, y)
@@ -537,12 +595,12 @@ local function renderESP(plr, o)
 			o.BoxOut.Visible = true
 			o.Box.Position = Vector2.new(x, y)
 			o.Box.Size = Vector2.new(w, h)
-			o.Box.Color = color
+			o.Box.Color = cBox
 			o.Box.Visible = true
 			if S.EspBoxType == "Fill" then
 				o.Fill.Position = Vector2.new(x, y)
 				o.Fill.Size = Vector2.new(w, h)
-				o.Fill.Color = color
+				o.Fill.Color = cBox
 				o.Fill.Transparency = S.EspFillAlpha
 				o.Fill.Visible = true
 			end
@@ -559,7 +617,7 @@ local function renderESP(plr, o)
 		elseif og == "Center" then from = Vector2.new(vp.X / 2, vp.Y / 2)
 		else from = UIS:GetMouseLocation() end
 		local to = (og == "Bottom") and Vector2.new(cx, y + h) or Vector2.new(cx, y + h / 2)
-		setLine(o.Tracer, from, to, color)
+		setLine(o.Tracer, from, to, cTrc)
 	else
 		o.Tracer.Visible = false
 	end
@@ -573,7 +631,7 @@ local function renderESP(plr, o)
 		o.HpBG.Visible = true
 		o.Hp.Position = Vector2.new(bx, y + h * (1 - pct))
 		o.Hp.Size = Vector2.new(3, h * pct)
-		o.Hp.Color = Color3.fromHSV(pct * 0.33, 1, 1)
+		o.Hp.Color = S.HealthGradient and Color3.fromHSV(pct * 0.33, 1, 1) or ec("EspHealthColor")
 		o.Hp.Visible = true
 	else
 		o.HpBG.Visible = false
@@ -592,7 +650,7 @@ local function renderESP(plr, o)
 					local pa = Camera:WorldToViewportPoint(a.Position)
 					local pb = Camera:WorldToViewportPoint(b.Position)
 					if pa.Z > 0 and pb.Z > 0 then
-						setLine(line, Vector2.new(pa.X, pa.Y), Vector2.new(pb.X, pb.Y), color)
+						setLine(line, Vector2.new(pa.X, pa.Y), Vector2.new(pb.X, pb.Y), cSkel)
 					else
 						line.Visible = false
 					end
@@ -610,9 +668,9 @@ local function renderESP(plr, o)
 	-- textos (pilha em cima / embaixo)
 	local ts = S.EspTextSize
 	local topOff, botOff = 0, 0
-	local function put(t, text, where)
+	local function put(t, text, where, col)
 		t.Text = text
-		t.Color = color
+		t.Color = col or color
 		t.Size = ts
 		if where == "Top" then
 			topOff = topOff + ts + 1
@@ -625,32 +683,57 @@ local function renderESP(plr, o)
 	end
 
 	if S.EspName then
-		put(o.Name, S.EspNameMode == "DisplayName" and plr.DisplayName or plr.Name, S.EspNamePos)
+		put(o.Name, S.EspNameMode == "DisplayName" and plr.DisplayName or plr.Name, S.EspNamePos, cName)
 	else
 		o.Name.Visible = false
 	end
 	if S.EspDist then
-		put(o.Dist, "[" .. math.floor(dist) .. "]", S.EspDistPos)
+		put(o.Dist, "[" .. math.floor(dist) .. "]", S.EspDistPos, cDist)
 	else
 		o.Dist.Visible = false
 	end
 
 	local tool = char:FindFirstChildOfClass("Tool")
 	if S.EspItemName and tool then
-		put(o.Item, tool.Name, S.EspItemPos)
+		put(o.Item, tool.Name, S.EspItemPos, cItem)
 	else
 		o.Item.Visible = false
 	end
 
-	if S.EspItemIcon and tool and tool.TextureId ~= "" then
+	if S.EspItemIcon and tool then
 		local sz = S.EspIconSize
-		o.Icon.Size = UDim2.fromOffset(sz, sz)
-		o.Icon.Image = tool.TextureId
 		local ix = (S.EspHealthSide == "Left") and (x + w + 5) or (x - sz - 8)
-		o.Icon.Position = UDim2.fromOffset(ix, y)
-		o.Icon.Visible = true
+		if tool.TextureId ~= "" then
+			o.VP.Visible = false
+			o.Icon.Size = UDim2.fromOffset(sz, sz)
+			o.Icon.Image = tool.TextureId
+			o.Icon.Position = UDim2.fromOffset(ix, y)
+			o.Icon.Visible = true
+		else
+			o.Icon.Visible = false
+			if o.VPTool ~= tool then
+				o.VPTool = tool
+				o.VPOk = buildToolView(o, tool)
+			end
+			if o.VPOk then
+				o.VP.Size = UDim2.fromOffset(sz, sz)
+				o.VP.Position = UDim2.fromOffset(ix, y)
+				o.VP.Visible = true
+			else
+				o.VP.Visible = false
+			end
+		end
 	else
 		o.Icon.Visible = false
+		o.VP.Visible = false
+		if o.VPTool then
+			o.VPTool = nil
+			o.VPOk = false
+			if o.VPModel then
+				pcall(function() o.VPModel:Destroy() end)
+				o.VPModel = nil
+			end
+		end
 	end
 end
 
@@ -1407,14 +1490,157 @@ local function Dropdown(card, text, key, options, cb)
 	end)
 end
 
+local function hexOf(col)
+	return string.format("#%02X%02X%02X", math.floor(col.R * 255 + 0.5), math.floor(col.G * 255 + 0.5), math.floor(col.B * 255 + 0.5))
+end
+
+local pickDrag = nil
+track(UIS.InputChanged:Connect(function(i)
+	if pickDrag and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+		pickDrag(i.Position.X, i.Position.Y)
+	end
+end))
+track(UIS.InputEnded:Connect(function(i)
+	if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+		pickDrag = nil
+	end
+end))
+
+local picker = nil
+local function getPicker()
+	if picker then return picker end
+	local P = { h = 0, s = 1, v = 1, apply = nil }
+	local pk = make("Frame", {
+		Name = "Picker", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromOffset(212, 232), BackgroundColor3 = C.card, BorderSizePixel = 0, Visible = false,
+		ZIndex = 80, Active = true,
+	}, mainGui)
+	corner(pk, 12)
+	stroke(pk, C.accent)
+	P.frame = pk
+	P.title = label(pk, "Cor", { Position = UDim2.fromOffset(12, 6), Size = UDim2.new(1, -24, 0, 20), Font = FONT_B, TextSize = 13, ZIndex = 81 })
+	makeDraggable(P.title, pk)
+
+	local sv = make("Frame", {
+		Position = UDim2.fromOffset(12, 32), Size = UDim2.fromOffset(188, 110), BackgroundColor3 = Color3.fromHSV(0, 1, 1),
+		BorderSizePixel = 0, ZIndex = 81,
+	}, pk)
+	corner(sv, 6)
+	local white = make("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0, ZIndex = 82 }, sv)
+	corner(white, 6)
+	make("UIGradient", { Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(1, 1) }) }, white)
+	local black = make("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(0, 0, 0), BorderSizePixel = 0, ZIndex = 83 }, sv)
+	corner(black, 6)
+	make("UIGradient", { Rotation = 90, Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(1, 0) }) }, black)
+	local svCur = make("Frame", {
+		AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(12, 12), BackgroundTransparency = 1, ZIndex = 85,
+	}, sv)
+	corner(svCur, 6)
+	stroke(svCur, Color3.new(1, 1, 1), 2)
+	local svHit = make("TextButton", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "", ZIndex = 86 }, sv)
+
+	local hue = make("Frame", {
+		Position = UDim2.fromOffset(12, 150), Size = UDim2.fromOffset(188, 14), BackgroundColor3 = Color3.new(1, 1, 1),
+		BorderSizePixel = 0, ZIndex = 81,
+	}, pk)
+	corner(hue, 7)
+	make("UIGradient", {
+		Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromHSV(0, 1, 1)), ColorSequenceKeypoint.new(1 / 6, Color3.fromHSV(1 / 6, 1, 1)),
+			ColorSequenceKeypoint.new(2 / 6, Color3.fromHSV(2 / 6, 1, 1)), ColorSequenceKeypoint.new(3 / 6, Color3.fromHSV(3 / 6, 1, 1)),
+			ColorSequenceKeypoint.new(4 / 6, Color3.fromHSV(4 / 6, 1, 1)), ColorSequenceKeypoint.new(5 / 6, Color3.fromHSV(5 / 6, 1, 1)),
+			ColorSequenceKeypoint.new(1, Color3.fromHSV(0.999, 1, 1)),
+		}),
+	}, hue)
+	local hueCur = make("Frame", {
+		AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(6, 20), BackgroundColor3 = Color3.new(1, 1, 1),
+		BorderSizePixel = 0, ZIndex = 85,
+	}, hue)
+	corner(hueCur, 3)
+	stroke(hueCur, Color3.new(0, 0, 0), 1)
+	local hueHit = make("TextButton", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "", ZIndex = 86 }, hue)
+
+	local prev = make("Frame", {
+		Position = UDim2.fromOffset(12, 198), Size = UDim2.fromOffset(32, 24), BackgroundColor3 = Color3.new(1, 1, 1),
+		BorderSizePixel = 0, ZIndex = 81,
+	}, pk)
+	corner(prev, 6)
+	stroke(prev, C.stroke)
+	local hexLbl = label(pk, "#FFFFFF", { Position = UDim2.fromOffset(52, 198), Size = UDim2.fromOffset(90, 24), Font = FONT_B, TextSize = 12, ZIndex = 81 })
+	local okBtn = make("TextButton", {
+		Position = UDim2.fromOffset(148, 198), Size = UDim2.fromOffset(52, 24), BackgroundColor3 = C.accentDim, Text = "OK",
+		TextColor3 = C.text, Font = FONT_B, TextSize = 12, BorderSizePixel = 0, ZIndex = 81,
+	}, pk)
+	corner(okBtn, 8)
+	stroke(okBtn, C.accent)
+	okBtn.MouseButton1Click:Connect(function() pk.Visible = false end)
+
+	function P.update(noApply)
+		local col = Color3.fromHSV(P.h, P.s, P.v)
+		sv.BackgroundColor3 = Color3.fromHSV(P.h, 1, 1)
+		svCur.Position = UDim2.fromScale(P.s, 1 - P.v)
+		hueCur.Position = UDim2.fromScale(P.h, 0.5)
+		prev.BackgroundColor3 = col
+		hexLbl.Text = hexOf(col)
+		if not noApply and P.apply then P.apply(col) end
+	end
+
+	svHit.InputBegan:Connect(function(i)
+		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+			local function f(x, y)
+				P.s = math.clamp((x - sv.AbsolutePosition.X) / math.max(sv.AbsoluteSize.X, 1), 0, 1)
+				P.v = 1 - math.clamp((y - sv.AbsolutePosition.Y) / math.max(sv.AbsoluteSize.Y, 1), 0, 1)
+				P.update()
+			end
+			pickDrag = f
+			f(i.Position.X, i.Position.Y)
+		end
+	end)
+	hueHit.InputBegan:Connect(function(i)
+		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+			local function f(x, y)
+				P.h = math.clamp((x - hue.AbsolutePosition.X) / math.max(hue.AbsoluteSize.X, 1), 0, 0.999)
+				P.update()
+			end
+			pickDrag = f
+			f(i.Position.X, i.Position.Y)
+		end
+	end)
+
+	for idx, pc in ipairs(PALETTE) do
+		local sb = make("TextButton", {
+			Position = UDim2.fromOffset(12 + (idx - 1) * 19, 170), Size = UDim2.fromOffset(16, 16), BackgroundColor3 = pc[2],
+			Text = "", BorderSizePixel = 0, ZIndex = 82,
+		}, pk)
+		corner(sb, 4)
+		sb.MouseButton1Click:Connect(function()
+			local h, ss, vv = pc[2]:ToHSV()
+			P.h, P.s, P.v = h, ss, vv
+			P.update()
+		end)
+	end
+
+	picker = P
+	return P
+end
+
+local function openPicker(title, key, onChange)
+	local P = getPicker()
+	local h, sat, val = S[key]:ToHSV()
+	P.h, P.s, P.v = h, sat, val
+	P.title.Text = title
+	P.apply = function(col)
+		S[key] = col
+		onChange()
+	end
+	P.frame.Visible = true
+	P.update(true)
+end
+
 local function ColorPick(card, text, key)
 	local r = rowBase(card, 32, text)
 	label(r, text, { Position = UDim2.fromOffset(2, 0), Size = UDim2.new(0.55, -4, 1, 0) })
-	local idx = 0
-	for i, c in ipairs(PALETTE) do
-		if c[2] == S[key] then idx = i end
-	end
-	local nameLbl = label(r, idx > 0 and PALETTE[idx][1] or "Custom", {
+	local hexTxt = label(r, hexOf(S[key]), {
 		Position = UDim2.new(0.5, 0, 0, 0), Size = UDim2.new(0.5, -28, 1, 0), TextXAlignment = Enum.TextXAlignment.Right,
 		TextColor3 = C.sub, TextSize = 11,
 	})
@@ -1425,19 +1651,13 @@ local function ColorPick(card, text, key)
 	corner(sw, 9)
 	stroke(sw, C.stroke)
 	local btn = make("TextButton", { BackgroundTransparency = 1, Text = "", Size = UDim2.fromScale(1, 1) }, r)
-	refreshers[#refreshers + 1] = function()
+	local function refresh()
 		sw.BackgroundColor3 = S[key]
-		idx = 0
-		for i, c in ipairs(PALETTE) do
-			if c[2] == S[key] then idx = i end
-		end
-		nameLbl.Text = idx > 0 and PALETTE[idx][1] or "Custom"
+		hexTxt.Text = hexOf(S[key])
 	end
+	refreshers[#refreshers + 1] = refresh
 	btn.MouseButton1Click:Connect(function()
-		idx = idx % #PALETTE + 1
-		S[key] = PALETTE[idx][2]
-		sw.BackgroundColor3 = S[key]
-		nameLbl.Text = PALETTE[idx][1]
+		openPicker(text, key, refresh)
 	end)
 end
 
@@ -1611,8 +1831,6 @@ Toggle(c, "Show Tracer", "EspTracer")
 Dropdown(c, "Tracer Origin", "EspTracerOrigin", { "Bottom", "Center", "Top", "Mouse" })
 c = Card(R, "Ajustes")
 Slider(c, "Max Distance", "EspMaxDist", 100, 5000, 50)
-ColorPick(c, "ESP Color", "EspColor")
-Toggle(c, "Rainbow Color", "EspRainbow")
 Slider(c, "Fill Opacity", "EspFillAlpha", 0.05, 1, 0.05)
 Slider(c, "Text Size", "EspTextSize", 10, 20, 1)
 
@@ -1629,6 +1847,29 @@ Toggle(c, "Show Item Name", "EspItemName")
 Dropdown(c, "Item Name Position", "EspItemPos", { "Bottom", "Top" })
 Toggle(c, "Show Item Icon", "EspItemIcon")
 Slider(c, "Icon Size", "EspIconSize", 16, 48, 2)
+
+-- VISUAL / Cores
+L, R = addSub(catVisual, "Cores")
+c = Card(L, "Cor Geral")
+Toggle(c, "Usar cor unica (todos)", "EspUnified")
+ColorPick(c, "Cor geral", "EspColor")
+Toggle(c, "Rainbow Color", "EspRainbow")
+Button(c, "Aplicar cor geral a todos", function()
+	for _, k in ipairs({ "EspBoxColor", "EspSkelColor", "EspTracerColor", "EspNameColor", "EspDistColor", "EspItemColor", "EspHealthColor" }) do
+		S[k] = S.EspColor
+	end
+	for _, f in ipairs(refreshers) do pcall(f) end
+	notify("Cor aplicada")
+end)
+c = Card(R, "Cores Individuais")
+ColorPick(c, "Box", "EspBoxColor")
+ColorPick(c, "Skeleton", "EspSkelColor")
+ColorPick(c, "Tracer", "EspTracerColor")
+ColorPick(c, "Nome", "EspNameColor")
+ColorPick(c, "Distancia", "EspDistColor")
+ColorPick(c, "Item", "EspItemColor")
+Toggle(c, "Vida em degrade", "HealthGradient")
+ColorPick(c, "Barra de vida", "EspHealthColor")
 
 -- VISUAL / Chams
 L, R = addSub(catVisual, "Chams")
