@@ -87,7 +87,9 @@ local S = {
 	Speed = false, SpeedMode = "WalkSpeed", SpeedValue = 50,
 	Jump = false, JumpValue = 100,
 	Noclip = false, InfJump = false, Fly = false, FlySpeed = 60,
-	God = false, Spin = false, SpinSpeed = 20,
+	God = false, Spin = false, SpinSpeed = 20, Ghost = false,
+	AimPriority = "Mira", WlAim = false, WlSilent = false, WlEsp = false,
+	AntiVoid = false, AvDrop = 200, SvCrit = "Menos pessoas", SvMin = 0, Theme = "Escuro",
 	-- misc
 	AntiAFK = true, Fullbright = false, CamFov = false, CamFovValue = 90,
 	MaxZoom = false, ClickTP = false,
@@ -135,6 +137,8 @@ local function getChar()
 	if not c then return nil end
 	return c, c:FindFirstChildOfClass("Humanoid"), c:FindFirstChild("HumanoidRootPart")
 end
+
+local WL = {}
 
 local function isTeammate(plr)
 	if LocalPlayer.Team == nil or plr.Team ~= LocalPlayer.Team then return false end
@@ -201,24 +205,38 @@ local function screenOf(part)
 	return Vector2.new(sp.X, sp.Y)
 end
 
+local function prioScore(sd, dist, hum)
+	local p = S.AimPriority
+	if p == "Distancia" then return dist + sd * 0.001 end
+	if p == "Vida baixa" then return hum.Health + sd * 0.001 end
+	if p == "Vida alta" then return -hum.Health + sd * 0.001 end
+	return sd
+end
+
 local function findTarget(center)
-	local best, bestD = nil, S.FovRadius
+	local best, bestSc = nil, math.huge
 	local camPos = Camera.CFrame.Position
 	for _, plr in ipairs(Players:GetPlayers()) do
-		if plr ~= LocalPlayer and not (S.TeamCheck and isTeammate(plr)) then
+		if plr ~= LocalPlayer and not (S.TeamCheck and isTeammate(plr)) and not (S.WlAim and WL[plr.Name]) then
 			local char = plr.Character
 			local hum = char and char:FindFirstChildOfClass("Humanoid")
 			local hrp = char and char:FindFirstChild("HumanoidRootPart")
-			if hum and hrp and hum.Health > 0 and (hrp.Position - camPos).Magnitude <= S.AimMaxDist then
-				for _, n in ipairs(partNames()) do
-					local part = char:FindFirstChild(n)
-					if part then
-						local s2 = screenOf(part)
-						if s2 then
-							local d = (s2 - center).Magnitude
-							if d < bestD and (not S.WallCheck or canSee(part, char)) then
-								bestD = d
-								best = { Player = plr, Part = part, Screen = s2 }
+			if hum and hrp and hum.Health > 0 then
+				local dist = (hrp.Position - camPos).Magnitude
+				if dist <= S.AimMaxDist then
+					for _, n in ipairs(partNames()) do
+						local part = char:FindFirstChild(n)
+						if part then
+							local s2 = screenOf(part)
+							if s2 then
+								local d = (s2 - center).Magnitude
+								if d <= S.FovRadius then
+									local sc = prioScore(d, dist, hum)
+									if sc < bestSc and (not S.WallCheck or canSee(part, char)) then
+										bestSc = sc
+										best = { Player = plr, Part = part, Screen = s2 }
+									end
+								end
 							end
 						end
 					end
@@ -267,7 +285,7 @@ local function findSilentTarget(center)
 	local cands = {}
 	local camPos = Camera.CFrame.Position
 	for _, plr in ipairs(Players:GetPlayers()) do
-		if plr ~= LocalPlayer and not (S.TeamCheck and isTeammate(plr)) then
+		if plr ~= LocalPlayer and not (S.TeamCheck and isTeammate(plr)) and not (S.WlSilent and WL[plr.Name]) then
 			local char = plr.Character
 			local hum = char and char:FindFirstChildOfClass("Humanoid")
 			local hrp = char and char:FindFirstChild("HumanoidRootPart")
@@ -279,7 +297,7 @@ local function findSilentTarget(center)
 					if s2 then
 						local sd = (s2 - center).Magnitude
 						if sd <= S.FovRadius then
-							cands[#cands + 1] = { plr = plr, char = char, dist = dist, sd = sd, ref2 = s2 }
+							cands[#cands + 1] = { plr = plr, char = char, dist = dist, sd = sd, ref2 = s2, sc = S.SilentClosest and dist or prioScore(sd, dist, hum) }
 						end
 					end
 				end
@@ -287,11 +305,7 @@ local function findSilentTarget(center)
 		end
 	end
 	if #cands == 0 then return nil end
-	if S.SilentClosest then
-		table.sort(cands, function(a, b) return a.dist < b.dist end)
-	else
-		table.sort(cands, function(a, b) return a.sd < b.sd end)
-	end
+	table.sort(cands, function(a, b) return a.sc < b.sc end)
 	local list = silentPartList()
 	for _, c in ipairs(cands) do
 		local pick = nil
@@ -532,6 +546,7 @@ local function renderESP(plr, o)
 	local hrp = char and char:FindFirstChild("HumanoidRootPart")
 	local active = S.EspEnabled and hum and hrp and hum.Health > 0
 		and not (S.EspTeamCheck and isTeammate(plr))
+		and not (S.WlEsp and WL[plr.Name])
 
 	local dist = 0
 	if active then
@@ -782,7 +797,7 @@ end
 local function hitboxStep()
 	if not S.Hitbox then return end
 	for _, plr in ipairs(Players:GetPlayers()) do
-		if plr ~= LocalPlayer and not (S.TeamCheck and isTeammate(plr)) then
+		if plr ~= LocalPlayer and not (S.TeamCheck and isTeammate(plr)) and not (S.WlAim and WL[plr.Name]) then
 			local char = plr.Character
 			local part = char and char:FindFirstChild(S.HitboxPart)
 			if part and part:IsA("BasePart") then
@@ -813,7 +828,7 @@ local function triggerStep()
 	if res and res.Instance then
 		local model = res.Instance:FindFirstAncestorOfClass("Model")
 		local plr = model and Players:GetPlayerFromCharacter(model)
-		if plr and plr ~= LocalPlayer and not (S.TeamCheck and isTeammate(plr)) then
+		if plr and plr ~= LocalPlayer and not (S.TeamCheck and isTeammate(plr)) and not (S.WlAim and WL[plr.Name]) then
 			local hum = model:FindFirstChildOfClass("Humanoid")
 			if hum and hum.Health > 0 then
 				lastTrigger = tick()
@@ -982,8 +997,7 @@ local function xrayApply(on)
 		for _, d in ipairs(workspace:GetDescendants()) do
 			if d:IsA("BasePart") then
 				local m = d:FindFirstAncestorOfClass("Model")
-				if not (m and m:FindFirstChildOfClass("Humanoid")) then
-					d.LocalTransparencyModifier = S.XrayAlpha
+				if not (m and m:FindFirstChildOfClass("Humanoid")) then					d.LocalTransparencyModifier = S.XrayAlpha
 					XrayParts[d] = true
 				end
 			end
@@ -1161,26 +1175,49 @@ local function rejoin()
 end
 
 local function serverHop()
-	local ok, body = pcall(httpGet, "https://games.roblox.com/v1/games/" .. game.PlaceId .. "/servers/Public?sortOrder=Asc&limit=100")
-	if not ok or not body then notify("Nao consegui listar servidores") return end
-	local ok2, data = pcall(function() return HttpService:JSONDecode(body) end)
-	if not ok2 or not data or not data.data then notify("Resposta invalida") return end
-	for _, sv in ipairs(data.data) do
-		if sv.id ~= game.JobId and sv.playing and sv.maxPlayers and sv.playing < sv.maxPlayers then
-			notify("Trocando de servidor...")
-			TeleportService:TeleportToPlaceInstance(game.PlaceId, sv.id, LocalPlayer)
-			return
+	notify("Procurando servidor...")
+	local crit = S.SvCrit
+	local order = (crit == "Mais pessoas") and "Desc" or "Asc"
+	local list, cursor = {}, nil
+	for _ = 1, 3 do
+		local url = "https://games.roblox.com/v1/games/" .. game.PlaceId .. "/servers/Public?sortOrder=" .. order .. "&excludeFullGames=true&limit=100"
+		if cursor then url = url .. "&cursor=" .. cursor end
+		local ok, body = pcall(httpGet, url)
+		if not ok or not body then break end
+		local ok2, data = pcall(function() return HttpService:JSONDecode(body) end)
+		if not ok2 or type(data) ~= "table" or type(data.data) ~= "table" then break end
+		for _, sv in ipairs(data.data) do
+			if sv.id ~= game.JobId and sv.playing and sv.maxPlayers and sv.playing < sv.maxPlayers and sv.playing >= S.SvMin then
+				list[#list + 1] = sv
+			end
+		end
+		cursor = data.nextPageCursor
+		if not cursor then break end
+	end
+	if #list == 0 then notify("Nenhum servidor encontrado com esse filtro") return end
+	if crit == "Ping menor" then
+		table.sort(list, function(a, b) return (a.ping or 99999) < (b.ping or 99999) end)
+	elseif crit == "Ping maior" then
+		table.sort(list, function(a, b) return (a.ping or -1) > (b.ping or -1) end)
+	elseif crit == "Aleatorio" then
+		for i = #list, 2, -1 do
+			local j = math.random(i)
+			list[i], list[j] = list[j], list[i]
 		end
 	end
-	notify("Nenhum servidor livre encontrado")
+	local sv = list[math.random(math.min(3, #list))]
+	notify("Indo: " .. sv.playing .. "/" .. sv.maxPlayers .. " jogadores" .. (sv.ping and (" | ping " .. sv.ping) or ""))
+	TeleportService:TeleportToPlaceInstance(game.PlaceId, sv.id, LocalPlayer)
 end
 
 ------------------------------------------------------------------
 -- UNLOAD
 ------------------------------------------------------------------
+local ghostOff = nil
 local function unload()
 	if Unloaded then return end
 	Unloaded = true
+	if ghostOff then pcall(ghostOff) end
 	pcall(function() RunService:UnbindFromRenderStep("FH_Main") end)
 	for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
 	for plr in pairs(ESP) do destroyESP(plr) end
@@ -1222,9 +1259,21 @@ local C = {
 	stroke = Color3.fromRGB(38, 38, 42), line = Color3.fromRGB(30, 30, 33), chip = Color3.fromRGB(28, 28, 31),
 	off = Color3.fromRGB(48, 48, 53), accent = Color3.fromRGB(240, 240, 242), accentDim = Color3.fromRGB(34, 34, 37),
 	text = Color3.fromRGB(238, 238, 240), sub = Color3.fromRGB(130, 130, 138),
+	onAccent = Color3.fromRGB(18, 18, 20),
 }
 local DARKTXT = Color3.fromRGB(18, 18, 20)
 local FONT, FONT_B = Enum.Font.GothamMedium, Enum.Font.GothamBold
+C.fsz = 13
+pcall(function()
+	FONT, FONT_B = Enum.Font.BuilderSansMedium, Enum.Font.BuilderSansBold
+	C.fsz = 14
+end)
+
+local function tw(o, t, props, style, dir)
+	local tween = svc("TweenService"):Create(o, TweenInfo.new(t, style or Enum.EasingStyle.Quad, dir or Enum.EasingDirection.Out), props)
+	tween:Play()
+	return tween
+end
 
 local function corner(o, r)
 	make("UICorner", { CornerRadius = UDim.new(0, r or 8) }, o)
@@ -1234,7 +1283,7 @@ local function stroke(o, col, th)
 end
 local function label(parent, text, props)
 	local l = make("TextLabel", {
-		BackgroundTransparency = 1, Text = text, TextColor3 = C.text, Font = FONT, TextSize = 13,
+		BackgroundTransparency = 1, Text = text, TextColor3 = C.text, Font = FONT, TextSize = C.fsz,
 		TextXAlignment = Enum.TextXAlignment.Left,
 	}, parent)
 	if props then
@@ -1278,6 +1327,8 @@ local topbar = make("Frame", { Size = UDim2.new(1, 0, 0, 42), BackgroundColor3 =
 make("Frame", { Position = UDim2.new(0, 0, 1, -1), Size = UDim2.new(1, 0, 0, 1), BackgroundColor3 = C.stroke, BorderSizePixel = 0 }, topbar)
 local dot = make("Frame", { Position = UDim2.fromOffset(14, 8), Size = UDim2.fromOffset(8, 8), BackgroundColor3 = C.accent, BorderSizePixel = 0 }, topbar)
 corner(dot, 4)
+svc("TweenService"):Create(dot, TweenInfo.new(1.1, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { BackgroundTransparency = 0.75 }):Play()
+make("UIGradient", { Rotation = 90, Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.fromRGB(222, 222, 222)) }, topbar)
 label(topbar, "Felpz Hub", { Position = UDim2.fromOffset(28, 4), Size = UDim2.fromOffset(120, 16), Font = FONT_B, TextSize = 15 })
 local statusLbl = label(topbar, "Conectado", { Position = UDim2.fromOffset(28, 21), Size = UDim2.fromOffset(150, 14), TextColor3 = C.sub, TextSize = 10 })
 
@@ -1297,6 +1348,11 @@ local searchBox = make("TextBox", {
 corner(searchBox, 13)
 stroke(searchBox)
 make("UIPadding", { PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 28) }, searchBox)
+do
+	local st = searchBox:FindFirstChildOfClass("UIStroke")
+	searchBox.Focused:Connect(function() tw(st, 0.15, { Color = C.accent }) end)
+	searchBox.FocusLost:Connect(function() tw(st, 0.15, { Color = C.stroke }) end)
+end
 do
 	local mg = make("Frame", {
 		AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -63, 0.5, -1), Size = UDim2.fromOffset(9, 9),
@@ -1350,7 +1406,15 @@ local floatBtn = make("TextButton", {
 }, mainGui)
 corner(floatBtn, 20)
 
-local function setVisible(v) win.Visible = v end
+local function setVisible(v)
+	if v and not win.Visible then
+		uiScale.Scale = S.UiScale * 0.93
+		win.Visible = true
+		tw(uiScale, 0.2, { Scale = S.UiScale }, Enum.EasingStyle.Back)
+	else
+		win.Visible = v
+	end
+end
 closeBtn.MouseButton1Click:Connect(function() setVisible(false) end)
 floatBtn.MouseButton1Click:Connect(function() setVisible(not win.Visible) end)
 track(UIS.InputBegan:Connect(function(i, gp)
@@ -1382,20 +1446,37 @@ makeDraggable(topbar, win)
 makeDraggable(floatBtn, floatBtn)
 
 -- notificacao
-local noteLbl = make("TextLabel", {
-	AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -24), Size = UDim2.fromOffset(300, 30),
-	BackgroundColor3 = C.top, TextColor3 = C.text, Font = FONT, TextSize = 13, Visible = false, ZIndex = 60, Text = "",
+local note = make("Frame", {
+	AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, 40), Size = UDim2.fromOffset(300, 38),
+	BackgroundColor3 = C.top, BorderSizePixel = 0, Visible = false, ZIndex = 60,
 }, mainGui)
-corner(noteLbl, 15)
-stroke(noteLbl, C.accent)
+corner(note, 10)
+stroke(note, C.stroke)
+local noteBar = make("Frame", {
+	Position = UDim2.fromOffset(9, 8), Size = UDim2.new(0, 3, 1, -16), BackgroundColor3 = C.accent, BorderSizePixel = 0, ZIndex = 61,
+}, note)
+corner(noteBar, 2)
+local noteLbl = make("TextLabel", {
+	Position = UDim2.fromOffset(22, 0), Size = UDim2.new(1, -30, 1, 0), BackgroundTransparency = 1, TextColor3 = C.text,
+	Font = FONT_B, TextSize = C.fsz, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 61, Text = "",
+	TextTruncate = Enum.TextTruncate.AtEnd,
+}, note)
 local noteId = 0
 notify = function(msg)
 	noteId = noteId + 1
 	local my = noteId
+	msg = tostring(msg)
 	noteLbl.Text = msg
-	noteLbl.Visible = true
-	task.delay(3, function()
-		if my == noteId then noteLbl.Visible = false end
+	note.Size = UDim2.fromOffset(math.clamp(#msg * 7 + 54, 170, 400), 38)
+	note.Position = UDim2.new(0.5, 0, 1, 30)
+	note.Visible = true
+	tw(note, 0.25, { Position = UDim2.new(0.5, 0, 1, -22) }, Enum.EasingStyle.Back)
+	task.delay(2.6, function()
+		if my ~= noteId then return end
+		tw(note, 0.2, { Position = UDim2.new(0.5, 0, 1, 40) })
+		task.delay(0.25, function()
+			if my == noteId then note.Visible = false end
+		end)
 	end)
 end
 
@@ -1440,12 +1521,15 @@ local function refreshView()
 		cat.subBar.Visible = show
 		for _, sub in ipairs(cat.subs) do
 			local on = (sub == cat.selSub)
+			local was = sub.page.Visible
 			sub.page.Visible = show and on
-			sub.btn.TextColor3 = on and C.text or C.sub
-			sub.line.Visible = on
+			if show and on and not was then
+				sub.page.Position = UDim2.fromOffset(0, 12)
+				tw(sub.page, 0.22, { Position = UDim2.fromOffset(0, 0) })
+			end
+			tw(sub.btn, 0.16, { BackgroundTransparency = on and 0 or 1, TextColor3 = on and C.onAccent or C.sub })
 		end
-		cat.btn.BackgroundTransparency = isSel and 0 or 1
-		cat.btn.TextColor3 = isSel and C.text or C.sub
+		tw(cat.btn, 0.16, { BackgroundTransparency = isSel and 0 or 1, TextColor3 = isSel and C.text or C.sub })
 		cat.bar.Visible = isSel
 	end
 	resPage.Visible = searching
@@ -1477,7 +1561,7 @@ local function addCategory(name)
 		Position = UDim2.fromOffset(12, 42), Size = UDim2.new(1, -24, 0, 30), BackgroundTransparency = 1, Visible = false,
 	}, win)
 	make("UIListLayout", {
-		FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 18),
+		FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 6),
 		VerticalAlignment = Enum.VerticalAlignment.Center, SortOrder = Enum.SortOrder.LayoutOrder,
 	}, cat.subBar)
 	cat.btn.MouseButton1Click:Connect(function() selectCat(cat) end)
@@ -1488,12 +1572,15 @@ end
 local function addSub(cat, name)
 	local sub = {}
 	sub.btn = make("TextButton", {
-		Size = UDim2.fromOffset(0, 24), AutomaticSize = Enum.AutomaticSize.X, BackgroundTransparency = 1, Text = name,
-		TextColor3 = C.sub, Font = FONT_B, TextSize = 12, LayoutOrder = #cat.subs + 1,
+		Size = UDim2.fromOffset(0, 26), AutomaticSize = Enum.AutomaticSize.X, BackgroundColor3 = C.accent,
+		BackgroundTransparency = 1, Text = name, TextColor3 = C.sub, Font = FONT_B, TextSize = 12,
+		LayoutOrder = #cat.subs + 1, BorderSizePixel = 0, AutoButtonColor = false,
 	}, cat.subBar)
+	corner(sub.btn, 13)
+	make("UIPadding", { PaddingLeft = UDim.new(0, 13), PaddingRight = UDim.new(0, 13) }, sub.btn)
 	sub.line = make("Frame", {
 		AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0, 0, 1, 3), Size = UDim2.new(1, 0, 0, 2),
-		BackgroundColor3 = C.accent, BorderSizePixel = 0, Visible = false,
+		BackgroundColor3 = C.accent, BorderSizePixel = 0, Visible = false, BackgroundTransparency = 1,
 	}, sub.btn)
 	sub.page = make("ScrollingFrame", {
 		Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 3,
@@ -1532,6 +1619,7 @@ local function Card(col, title)
 	}, col)
 	card:SetAttribute("title", title)
 	corner(card, 12)
+	make("UIGradient", { Rotation = 90, Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.fromRGB(228, 228, 228)) }, card)
 	stroke(card)
 	make("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder }, card)
 	make("UIPadding", { PaddingLeft = UDim.new(0, 14), PaddingRight = UDim.new(0, 14), PaddingBottom = UDim.new(0, 6) }, card)
@@ -1590,10 +1678,22 @@ local function Toggle(card, text, key, cb)
 		Rotation = 45, BackgroundColor3 = DARKTXT, BorderSizePixel = 0, Visible = false,
 	}, box)
 	local btn = make("TextButton", { BackgroundTransparency = 1, Text = "", Size = UDim2.fromScale(1, 1) }, r)
+	local shown = nil
 	local function refresh()
 		local on = S[key] and true or false
-		box.BackgroundColor3 = on and C.accent or C.off
-		boxStroke.Color = on and C.accent or C.stroke
+		local anim = (shown ~= nil and shown ~= on)
+		shown = on
+		if anim then
+			tw(box, 0.14, { BackgroundColor3 = on and C.accent or C.off })
+			tw(boxStroke, 0.14, { Color = on and C.accent or C.stroke })
+			if on then
+				box.Size = UDim2.fromOffset(15, 15)
+				tw(box, 0.22, { Size = UDim2.fromOffset(20, 20) }, Enum.EasingStyle.Back)
+			end
+		else
+			box.BackgroundColor3 = on and C.accent or C.off
+			boxStroke.Color = on and C.accent or C.stroke
+		end
 		arm1.Visible = on
 		arm2.Visible = on
 	end
@@ -1623,16 +1723,17 @@ local function Slider(card, text, key, min, max, step, cb)
 		TextColor3 = C.accent, Font = FONT_B, TextSize = 12,
 	})
 	local bar = make("Frame", {
-		Position = UDim2.new(0, 2, 0, 32), Size = UDim2.new(1, -4, 0, 4), BackgroundColor3 = C.off, BorderSizePixel = 0,
+		Position = UDim2.new(0, 2, 0, 31), Size = UDim2.new(1, -4, 0, 6), BackgroundColor3 = C.off, BorderSizePixel = 0,
 	}, r)
-	corner(bar, 2)
+	corner(bar, 3)
 	local fill = make("Frame", { Size = UDim2.fromScale(0, 1), BackgroundColor3 = C.accent, BorderSizePixel = 0 }, bar)
-	corner(fill, 2)
+	corner(fill, 3)
 	local knob = make("Frame", {
-		AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0, 0.5), Size = UDim2.fromOffset(12, 12),
+		AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0, 0.5), Size = UDim2.fromOffset(16, 16),
 		BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0,
 	}, bar)
-	corner(knob, 6)
+	corner(knob, 8)
+	stroke(knob, C.accentDim, 2)
 	local hit = make("TextButton", {
 		BackgroundTransparency = 1, Text = "", Position = UDim2.fromOffset(0, 22), Size = UDim2.new(1, 0, 1, -22),
 	}, r)
@@ -1879,6 +1980,12 @@ local function Button(card, text, cb, style)
 	}, r)
 	corner(b, 7)
 	stroke(b, sc)
+	local rest = bg
+	b.MouseEnter:Connect(function()
+		rest = b.BackgroundColor3
+		tw(b, 0.12, { BackgroundColor3 = rest:Lerp(Color3.new(1, 1, 1), 0.1) })
+	end)
+	b.MouseLeave:Connect(function() tw(b, 0.12, { BackgroundColor3 = rest }) end)
 	b.MouseButton1Click:Connect(function() task.spawn(cb) end)
 	return b
 end
@@ -1889,7 +1996,6 @@ local function Info(card, text, h)
 		Position = UDim2.fromOffset(2, 0), Size = UDim2.new(1, -4, 1, 0), TextColor3 = C.sub, TextSize = 12, TextWrapped = true,
 	})
 end
-
 ------------------------------------------------------------------
 -- pesquisa
 ------------------------------------------------------------------
@@ -1961,7 +2067,7 @@ local FH = {
 	PID = tostring(game.PlaceId),
 	GameName = tostring(game.Name),
 	Data = { presets = {}, order = {}, games = {} },
-	SKIP = { SelPlayer = true, Spectate = true, GameAuto = true, AutoQueue = true },
+	SKIP = { SelPlayer = true, WlPick = true, Spectate = true, GameAuto = true, AutoQueue = true, Ghost = true },
 	chips = {},
 	lists = {},
 	edit = false,
@@ -1979,7 +2085,7 @@ end)
 
 function FH.save()
 	if not writefile then return false end
-	local out = { presets = FH.Data.presets, order = FH.Data.order, games = FH.Data.games, binds = Binds, autoq = S.AutoQueue }
+	local out = { presets = FH.Data.presets, order = FH.Data.order, games = FH.Data.games, binds = Binds, autoq = S.AutoQueue, theme = S.Theme, wl = FH.wlList() }
 	return (pcall(function() writefile(FH.FILE, HttpService:JSONEncode(out)) end))
 end
 
@@ -1998,6 +2104,12 @@ function FH.load()
 			for k, v in pairs(d.binds) do Binds[k] = v end
 		end
 		if d.autoq ~= nil then S.AutoQueue = d.autoq and true or false end
+		if type(d.theme) == "string" then S.Theme = d.theme end
+		if type(d.wl) == "table" then
+			for _, n in ipairs(d.wl) do
+				if type(n) == "string" then WL[n] = true end
+			end
+		end
 	end
 	local o = {}
 	if d and type(d.order) == "table" then
@@ -2041,6 +2153,7 @@ function FH.apply(snap)
 		end
 	end
 	uiScale.Scale = S.UiScale
+	if FH.Themes and FH.Themes[S.Theme] then FH.applyTheme(S.Theme) end
 	for _, f in ipairs(refreshers) do pcall(f) end
 	if setfpscap then pcall(setfpscap, S.FpsCap) end
 	if S.Silent then pcall(ensureHooks) end
@@ -2063,6 +2176,8 @@ end
 
 function FH.refreshLists()
 	if not FH.Data.presets[FH.pick] then FH.pick = FH.Data.order[1] end
+	if FH.wlSel and not WL[FH.wlSel] then FH.wlSel = nil end
+	if FH.wlPick and not Players:FindFirstChild(FH.wlPick) then FH.wlPick = nil end
 	for _, f in ipairs(FH.lists) do pcall(f) end
 end
 
@@ -2250,6 +2365,170 @@ end
 
 FH.load()
 
+-- WHITELIST / TEMAS / ANTI VOID
+function FH.wlList()
+	local t = {}
+	for n in pairs(WL) do t[#t + 1] = n end
+	table.sort(t)
+	return t
+end
+
+FH.Themes = {}
+FH.ThemeNames = { "Escuro", "Roxo", "Azul", "Vermelho", "Verde", "Rosa", "Claro" }
+FH.curTheme = "Escuro"
+do
+	local base = {}
+	for k, v in pairs(C) do base[k] = v end
+	FH.Themes.Escuro = base
+	local function T(name, a)
+		local th = {}
+		for k, v in pairs(a) do th[k] = Color3.fromRGB(v[1], v[2], v[3]) end
+		FH.Themes[name] = th
+	end
+	T("Roxo", { bg = {13, 12, 18}, top = {17, 15, 24}, card = {21, 19, 30}, stroke = {44, 38, 66}, line = {33, 29, 48}, chip = {30, 27, 44}, off = {52, 47, 76}, accent = {160, 120, 255}, accentDim = {50, 40, 88}, text = {238, 236, 248}, sub = {135, 130, 160}, onAccent = {18, 14, 30} })
+	T("Azul", { bg = {11, 14, 20}, top = {14, 18, 26}, card = {18, 23, 33}, stroke = {34, 46, 66}, line = {27, 36, 52}, chip = {24, 32, 47}, off = {44, 58, 82}, accent = {70, 150, 255}, accentDim = {26, 44, 78}, text = {234, 240, 250}, sub = {122, 136, 160}, onAccent = {8, 16, 30} })
+	T("Vermelho", { bg = {16, 12, 12}, top = {21, 15, 15}, card = {26, 19, 19}, stroke = {56, 34, 34}, line = {42, 27, 27}, chip = {38, 26, 26}, off = {68, 44, 44}, accent = {255, 80, 90}, accentDim = {74, 28, 32}, text = {248, 236, 236}, sub = {156, 128, 128}, onAccent = {30, 8, 10} })
+	T("Verde", { bg = {11, 15, 13}, top = {14, 19, 16}, card = {18, 24, 20}, stroke = {34, 56, 44}, line = {27, 42, 33}, chip = {24, 38, 30}, off = {44, 70, 56}, accent = {80, 220, 130}, accentDim = {26, 70, 44}, text = {234, 248, 240}, sub = {120, 152, 134}, onAccent = {6, 28, 16} })
+	T("Rosa", { bg = {17, 12, 15}, top = {22, 15, 19}, card = {27, 19, 24}, stroke = {62, 36, 50}, line = {46, 28, 38}, chip = {40, 26, 34}, off = {72, 44, 60}, accent = {255, 110, 180}, accentDim = {80, 30, 56}, text = {250, 236, 244}, sub = {160, 128, 146}, onAccent = {34, 8, 22} })
+	T("Claro", { bg = {240, 240, 243}, top = {248, 248, 250}, card = {255, 255, 255}, stroke = {214, 214, 222}, line = {232, 232, 238}, chip = {238, 238, 244}, off = {206, 206, 218}, accent = {30, 30, 36}, accentDim = {225, 225, 232}, text = {24, 24, 28}, sub = {110, 110, 122}, onAccent = {250, 250, 252} })
+end
+
+function FH.applyTheme(name)
+	local th = FH.Themes[name]
+	if not th or name == FH.curTheme then return end
+	local old = {}
+	for k, v in pairs(C) do old[k] = v end
+	local function fix(d, prop)
+		local cur = d[prop]
+		for k, v in pairs(old) do
+			if v == cur then
+				d[prop] = th[k]
+				return
+			end
+		end
+	end
+	for _, d in ipairs(mainGui:GetDescendants()) do
+		if d:IsA("GuiObject") then
+			fix(d, "BackgroundColor3")
+			if d:IsA("TextLabel") or d:IsA("TextButton") or d:IsA("TextBox") then fix(d, "TextColor3") end
+			if d:IsA("TextBox") then fix(d, "PlaceholderColor3") end
+			if d:IsA("ScrollingFrame") then fix(d, "ScrollBarImageColor3") end
+		elseif d:IsA("UIStroke") then
+			fix(d, "Color")
+		end
+	end
+	for k, v in pairs(th) do C[k] = v end
+	FH.curTheme = name
+	for _, f in ipairs(refreshers) do pcall(f) end
+end
+
+FH.avAcc, FH.avCool = 0, 0
+track(LocalPlayer.CharacterAdded:Connect(function() FH.safe = nil end))
+track(RunService.Heartbeat:Connect(function(dt)
+	if Unloaded or not S.AntiVoid or FH.ghost then return end
+	local ch = LocalPlayer.Character
+	local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+	local root = ch and ch:FindFirstChild("HumanoidRootPart")
+	if not (hum and root) or hum.Health <= 0 then return end
+	local y = root.Position.Y
+	local kill = workspace.FallenPartsDestroyHeight
+	if hum.FloorMaterial ~= Enum.Material.Air and y > kill + 100 then
+		FH.avAcc = FH.avAcc + dt
+		if FH.avAcc >= 0.3 then
+			FH.avAcc = 0
+			FH.safe = root.CFrame
+		end
+	end
+	if tick() < FH.avCool then return end
+	local limit = kill + 60
+	if FH.safe then limit = math.max(limit, FH.safe.Position.Y - S.AvDrop) end
+	if y < limit then
+		FH.avCool = tick() + 1.5
+		local dest = FH.safe
+		if dest then
+			dest = dest + Vector3.new(0, 4, 0)
+		else
+			local sp = workspace:FindFirstChildWhichIsA("SpawnLocation", true)
+			dest = sp and (sp.CFrame + Vector3.new(0, 6, 0)) or CFrame.new(0, 100, 0)
+		end
+		root.AssemblyLinearVelocity = Vector3.zero
+		root.CFrame = dest
+		notify("Anti Void: voltou para a posicao segura")
+	end
+end))
+
+-- MODO GHOST
+function FH.ghostOn()
+	if FH.ghost then return true end
+	local ch = LocalPlayer.Character
+	local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+	local root = ch and ch:FindFirstChild("HumanoidRootPart")
+	if not (hum and root) then return false end
+	local wasArch = ch.Archivable
+	ch.Archivable = true
+	local ok, clone = pcall(function() return ch:Clone() end)
+	ch.Archivable = wasArch
+	if not ok or not clone then return false end
+	for _, d in ipairs(clone:GetDescendants()) do
+		if d:IsA("LocalScript") or d:IsA("Script") then d:Destroy() end
+	end
+	local cr = clone:FindFirstChild("HumanoidRootPart")
+	local chum = clone:FindFirstChildOfClass("Humanoid")
+	if not (cr and chum) then clone:Destroy() return false end
+	clone.Name = "FH_Ghost"
+	chum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+	cr.Anchored = false
+	clone.Parent = workspace
+	local home = root.CFrame
+	local hide = Vector3.new(home.X, 6000, home.Z)
+	local g = { clone = clone, chum = chum, croot = cr, hum = hum, root = root, hide = hide }
+	FH.ghost = g
+	root.Anchored = true
+	root.CFrame = CFrame.new(hide)
+	Camera.CameraSubject = chum
+	g.conn = RunService.Heartbeat:Connect(function()
+		if Unloaded or not (g.clone.Parent and g.root.Parent) then
+			FH.ghostOff()
+			return
+		end
+		pcall(function()
+			g.chum.WalkSpeed = g.hum.WalkSpeed
+			g.chum.UseJumpPower = g.hum.UseJumpPower
+			g.chum.JumpPower = g.hum.JumpPower
+			g.chum.JumpHeight = g.hum.JumpHeight
+			g.chum:Move(g.hum.MoveDirection, false)
+			if g.hum.Jump then g.chum.Jump = true end
+			if Camera.CameraSubject ~= g.chum then Camera.CameraSubject = g.chum end
+			if (g.root.Position - g.hide).Magnitude > 20 then g.root.CFrame = CFrame.new(g.hide) end
+			g.root.AssemblyLinearVelocity = Vector3.zero
+		end)
+	end)
+	return true
+end
+
+function FH.ghostOff()
+	local g = FH.ghost
+	if not g then return end
+	FH.ghost = nil
+	if g.conn then g.conn:Disconnect() end
+	pcall(function()
+		local dest = (g.croot and g.croot.Parent) and (g.croot.CFrame + Vector3.new(0, 3, 0)) or CFrame.new(g.hide.X, 50, g.hide.Z)
+		g.root.CFrame = dest
+		g.root.AssemblyLinearVelocity = Vector3.zero
+		g.root.Anchored = false
+	end)
+	pcall(function() Camera.CameraSubject = g.hum end)
+	pcall(function() g.clone:Destroy() end)
+end
+ghostOff = FH.ghostOff
+
+track(LocalPlayer.CharacterRemoving:Connect(function()
+	if FH.ghost then
+		FH.ghostOff()
+		if Toggles.Ghost then Toggles.Ghost.set(false) end
+	end
+end))
+
 -- botao "Salvar no jogo" (topo) e dialogo
 FH.saveBtn = make("TextButton", {
 	AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -44 - searchW - 8, 0.5, 0), Size = UDim2.fromOffset(104, 26),
@@ -2329,6 +2608,7 @@ Dropdown(c, "Aim Part", "AimPart", { "Head", "Torso", "Root", "Closest" })
 Toggle(c, "Sticky Target", "Sticky")
 Toggle(c, "Wall Check", "WallCheck")
 Toggle(c, "Team Check", "TeamCheck")
+Dropdown(c, "Prioridade de alvo", "AimPriority", { "Mira", "Distancia", "Vida baixa", "Vida alta" })
 c = Card(R, "Ajustes")
 Slider(c, "Smoothness (1 = instant)", "AimSmooth", 1, 20, 1)
 Slider(c, "Prediction", "AimPredict", 0, 0.3, 0.01)
@@ -2481,6 +2761,20 @@ Toggle(c, "Fly (Space/Ctrl sobem/descem)", "Fly", function(v)
 end)
 Slider(c, "Fly Speed", "FlySpeed", 10, 300, 5)
 c = Card(R, "Extras")
+Toggle(c, "Anti Void", "AntiVoid")
+Slider(c, "Queda max. (studs)", "AvDrop", 50, 1000, 10)
+Toggle(c, "Modo Ghost (invisivel)", "Ghost", function(v)
+	if v then
+		if not FH.ghostOn() then
+			notify("Ghost falhou (sem personagem)")
+			Toggles.Ghost.set(false)
+		else
+			notify("Ghost ON: seu corpo real esta escondido")
+		end
+	else
+		FH.ghostOff()
+	end
+end)
 Toggle(c, "God Mode (client-side)", "God", function(v)
 	local _, hum = getChar()
 	if not hum then return end
@@ -2612,8 +2906,70 @@ Slider(c, "FPS Cap", "FpsCap", 30, 240, 10, function(v)
 	if setfpscap then pcall(setfpscap, v) end
 end)
 c = Card(R, "Servidor")
+Dropdown(c, "Criterio do hop", "SvCrit", { "Menos pessoas", "Mais pessoas", "Ping menor", "Ping maior", "Aleatorio" })
+Slider(c, "Minimo de jogadores", "SvMin", 0, 50, 1)
+Button(c, "Server Hop", serverHop, "primary")
 Button(c, "Rejoin", rejoin)
-Button(c, "Server Hop", serverHop)
+
+-- WHITELIST
+do
+	L, R = addSub(catCombat, "Whitelist")
+	c = Card(L, "Aplicar em")
+	Toggle(c, "Aimbot, Trigger e Hitbox", "WlAim")
+	Toggle(c, "Aim Silent", "WlSilent")
+	Toggle(c, "ESP (esconde o jogador)", "WlEsp")
+	Info(c, "Quem esta na whitelist e ignorado pelas funcoes marcadas acima.", 44)
+	c = Card(R, "Adicionar")
+	FH.Selector(c, "Servidor", function()
+		local t = {}
+		for _, p in ipairs(Players:GetPlayers()) do
+			if p ~= LocalPlayer then t[#t + 1] = p.Name end
+		end
+		return t
+	end, function() return FH.wlPick end, function(v) FH.wlPick = v end)
+	Button(c, "Adicionar a whitelist", function()
+		if not FH.wlPick then notify("Selecione um jogador") return end
+		WL[FH.wlPick] = true
+		notify(FH.wlPick .. " na whitelist")
+		FH.save()
+		FH.refreshLists()
+	end, "primary")
+	Button(c, "Adicionar amigos do Roblox", function()
+		local n = 0
+		for _, p in ipairs(Players:GetPlayers()) do
+			if p ~= LocalPlayer and not WL[p.Name] then
+				local ok, f = pcall(function() return LocalPlayer:IsFriendsWith(p.UserId) end)
+				if ok and f then
+					WL[p.Name] = true
+					n = n + 1
+				end
+			end
+		end
+		notify(n .. " amigo(s) adicionado(s)")
+		FH.save()
+		FH.refreshLists()
+	end)
+	c = Card(R, "Na whitelist")
+	FH.Selector(c, "Lista", function() return FH.wlList() end, function() return FH.wlSel end, function(v) FH.wlSel = v end)
+	Button(c, "Remover selecionado", function()
+		if not FH.wlSel then notify("Selecione alguem da lista") return end
+		WL[FH.wlSel] = nil
+		FH.wlSel = nil
+		FH.save()
+		FH.refreshLists()
+	end)
+	Button(c, "Limpar whitelist", function()
+		for n in pairs(WL) do WL[n] = nil end
+		FH.wlSel = nil
+		FH.save()
+		FH.refreshLists()
+		notify("Whitelist limpa")
+	end, "danger")
+	local function later() task.defer(FH.refreshLists) end
+	track(Players.PlayerAdded:Connect(later))
+	track(Players.PlayerRemoving:Connect(later))
+	FH.refreshLists()
+end
 
 -- OTIMIZACAO
 do
@@ -2639,8 +2995,7 @@ do
 			if Toggles[k] and S[k] then Toggles[k].set(false) end
 		end
 		if S.OptMute then Toggles.OptMute.set(false) end
-		notify("Restaurado")
-	end)
+		notify("Restaurado")	end)
 	Button(c, "Limpar memoria (GC)", function()
 		pcall(collectgarbage, "collect")
 		notify("Memoria limpa")
@@ -2711,6 +3066,10 @@ do
 	c = Card(L, "Menu")
 	Slider(c, "Escala do menu", "UiScale", 0.6, 1.4, 0.05, function(v)
 		uiScale.Scale = v
+	end)
+	Dropdown(c, "Tema", "Theme", FH.ThemeNames, function(v)
+		FH.applyTheme(v)
+		FH.save()
 	end)
 	Info(c, "O botao FH abre/fecha o menu. No PC a tecla fica em Keybinds.", 44)
 	c = Card(R, "Script")
@@ -2881,6 +3240,7 @@ do
 	FH.refreshGame()
 end
 
+FH.applyTheme(S.Theme)
 selectCat(catCombat)
 if not HAS_DRAWING then notify("Executor sem Drawing: ESP/FOV desativados") end
 
