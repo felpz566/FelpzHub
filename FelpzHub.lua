@@ -123,7 +123,7 @@ local function guiParent()
 end
 local ROOT = guiParent()
 local espGui = make("ScreenGui", { Name = "FH_ESP", ResetOnSpawn = false, IgnoreGuiInset = true, DisplayOrder = 10 }, ROOT)
-local mainGui = make("ScreenGui", { Name = "FH_Main", ResetOnSpawn = false, IgnoreGuiInset = false, DisplayOrder = 100 }, ROOT)
+local mainGui = make("ScreenGui", { Name = "FH_Main", ResetOnSpawn = false, IgnoreGuiInset = false, DisplayOrder = 100, ZIndexBehavior = Enum.ZIndexBehavior.Sibling }, ROOT)
 local chamFolder = make("Folder", { Name = "FH_Chams" }, ROOT)
 
 ------------------------------------------------------------------
@@ -2574,7 +2574,13 @@ do
 	local dc = Card(holder, "Salvar jogo")
 	FH.dlgInfo = FH.U(Info(dc, "", 30))
 	FH.U(FH.Selector(dc, "Preset", function() return FH.Data.order end, function() return FH.pick end, function(v) FH.pick = v end))
-	local function close() ov.Visible = false end
+	local function close() 
+		ov.Visible = false
+
+		ov.InputBegan:Connect(function(i)
+	        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then close() end
+     	end)
+	end
 	FH.U(Button(dc, "Usar preset selecionado", function()
 		if not (FH.pick and FH.Data.presets[FH.pick]) then notify("Nenhum preset salvo") return end
 		FH.bind(FH.pick)
