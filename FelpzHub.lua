@@ -997,7 +997,8 @@ local function xrayApply(on)
 		for _, d in ipairs(workspace:GetDescendants()) do
 			if d:IsA("BasePart") then
 				local m = d:FindFirstAncestorOfClass("Model")
-				if not (m and m:FindFirstChildOfClass("Humanoid")) then					d.LocalTransparencyModifier = S.XrayAlpha
+				if not (m and m:FindFirstChildOfClass("Humanoid")) then
+					d.LocalTransparencyModifier = S.XrayAlpha
 					XrayParts[d] = true
 				end
 			end
@@ -1996,6 +1997,7 @@ local function Info(card, text, h)
 		Position = UDim2.fromOffset(2, 0), Size = UDim2.new(1, -4, 1, 0), TextColor3 = C.sub, TextSize = 12, TextWrapped = true,
 	})
 end
+
 ------------------------------------------------------------------
 -- pesquisa
 ------------------------------------------------------------------
@@ -2995,7 +2997,8 @@ do
 			if Toggles[k] and S[k] then Toggles[k].set(false) end
 		end
 		if S.OptMute then Toggles.OptMute.set(false) end
-		notify("Restaurado")	end)
+		notify("Restaurado")
+	end)
 	Button(c, "Limpar memoria (GC)", function()
 		pcall(collectgarbage, "collect")
 		notify("Memoria limpa")
